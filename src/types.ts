@@ -85,10 +85,19 @@ export interface Diagram {
   relations: Relation[];
 }
 
+export interface TableStats {
+  rows?: number;
+  /** True when `rows` is the server's estimate rather than an exact count. */
+  approx?: boolean;
+  bytes?: number;
+}
+
 export interface Driver {
   /** True when objects live under schemas/databases (Postgres, MySQL). */
   readonly hasSchemas: boolean;
   quote(identifier: string): string;
+  /** Row count and on-disk size of a table, for tooltips. */
+  tableStats(table: string, schema?: string): Promise<TableStats>;
   /** Databases on the server that can be browsed (Postgres, where each database needs its own connection). */
   listDatabases?(): Promise<string[]>;
   listSchemas(): Promise<string[]>;

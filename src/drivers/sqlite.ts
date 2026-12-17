@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import initSqlJs, { Database, SqlJsStatic } from "sql.js";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, Relation } from "../types";
+import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, Relation, TableStats } from "../types";
 import { cell } from "../util";
 
 let sqlJs: Promise<SqlJsStatic> | undefined;
@@ -52,6 +52,11 @@ export class SqliteDriver implements Driver {
     } finally {
       stmt.free();
     }
+  }
+
+  async tableStats(table: string): Promise<TableStats> {
+    const r = await this.rows(`select count(*) as n from ${this.quote(table)}`);
+    return { rows: Number(r[0]?.n ?? 0) };
   }
 
   async listSchemas(): Promise<string[]> {

@@ -32,6 +32,7 @@ export function readOnlyDriver(inner: Driver, isReadOnly: () => boolean): Driver
       return inner.hasSchemas;
     },
     quote: (id: string) => inner.quote(id),
+    tableStats: (t: string, s?: string) => inner.tableStats(t, s),
     listDatabases: inner.listDatabases ? () => inner.listDatabases!() : undefined,
     listSchemas: () => inner.listSchemas(),
     listObjects: (s?: string) => inner.listObjects(s),

@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { ConnectionStore, describeConnectError, Sessions } from "./connections";
 import { SavedQueries, SavedQuery } from "./saved";
+import { formatBytes } from "./util";
 import { CONNECTION_COLORS, ColumnInfo, ConnectionConfig, DbObject, Driver } from "./types";
 
 export type DbNode =
@@ -150,6 +151,7 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         const item = new vscode.TreeItem(n.obj.name, vscode.TreeItemCollapsibleState.Collapsed);
         item.iconPath = new vscode.ThemeIcon(n.obj.kind === "view" ? "eye" : "table");
         item.contextValue = n.obj.kind;
+        item.tooltip = n.obj.kind === "view" ? `${n.obj.name} (view)` : `${n.obj.name} (table)`;
         item.command = { command: "dbclient.openTable", title: "Open Table Data", arguments: [n] };
         return item;
       }
@@ -168,6 +170,22 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         return item;
       }
     }
+  }
+
+  /** Adds row count and size to a table's tooltip when it is first hovered. */
+  async resolveTreeItem(item: vscode.TreeItem, n: DbNode): Promise<vscode.TreeItem> {
+    if (n.kind !== "object" || n.obj.kind !== "table") return item;
+    try {
+      const d = await this.sessions.get(n.cfg.id, n.cfg.database);
+      const s = await d.tableStats(n.obj.name, n.schema);
+      const parts = [`${n.obj.name} (table)`];
+      if (s.rows !== undefined) parts.push(`${s.approx ? "about " : ""}${Math.round(s.rows).toLocaleString()} rows`);
+      if (s.bytes !== undefined) parts.push(formatBytes(s.bytes));
+      item.tooltip = parts.join("\n");
+    } catch {
+      // The tooltip stays as it was.
+    }
+    return item;
   }
 
   async getChildren(n?: DbNode): Promise<DbNode[]> {

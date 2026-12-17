@@ -1,5 +1,5 @@
 import * as mysql from "mysql2/promise";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult } from "../types";
+import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, TableStats } from "../types";
 import { buildSslOptions } from "../ssl";
 import { cell, groupRelations } from "../util";
 
@@ -28,6 +28,17 @@ export class MySqlDriver implements Driver {
 
   quote(id: string): string {
     return `\`${id.replace(/`/g, "``")}\``;
+  }
+
+  async tableStats(table: string, schema?: string): Promise<TableStats> {
+    const [rows] = await this.pool.query<any[]>(
+      "select table_rows as n, data_length + index_length as bytes from information_schema.tables where table_schema = ? and table_name = ?",
+      [schema, table]
+    );
+    const r = rows[0];
+    if (!r) return {};
+    // InnoDB reports an estimate for table_rows.
+    return { rows: r.n === null ? undefined : Number(r.n), approx: true, bytes: r.bytes === null ? undefined : Number(r.bytes) };
   }
 
   async listSchemas(): Promise<string[]> {

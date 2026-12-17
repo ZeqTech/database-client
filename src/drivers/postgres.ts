@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult } from "../types";
+import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, TableStats } from "../types";
 import { buildSslOptions } from "../ssl";
 import { cell, groupRelations } from "../util";
 
@@ -24,6 +24,25 @@ export class PostgresDriver implements Driver {
 
   quote(id: string): string {
     return `"${id.replace(/"/g, '""')}"`;
+  }
+
+  async tableStats(table: string, schema = "public"): Promise<TableStats> {
+    const r = await this.pool.query(
+      `select c.reltuples::float8 as rows, pg_total_relation_size(c.oid)::float8 as bytes
+       from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = $1 and c.relname = $2`,
+      [schema, table]
+    );
+    const row = r.rows[0];
+    if (!row) return {};
+    const bytes = Number(row.bytes);
+    // reltuples is -1 until the table is first analyzed; small tables are cheap to count exactly.
+    if (Number(row.rows) < 0) {
+      if (bytes > 50e6) return { bytes };
+      const c = await this.pool.query(`select count(*)::float8 as n from ${this.quote(schema)}.${this.quote(table)}`);
+      return { rows: Number(c.rows[0].n), bytes };
+    }
+    return { rows: Number(row.rows), approx: true, bytes };
   }
 
   async listDatabases(): Promise<string[]> {
