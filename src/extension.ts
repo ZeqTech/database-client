@@ -6,7 +6,7 @@ import { showDiagram } from "./diagram";
 import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
-import { toInserts, toTsv } from "./export";
+import { toCsv, toInserts, toJson, toTsv } from "./export";
 import { destructiveReasons } from "./destructive";
 import { ago, QueryHistory } from "./history";
 import { SavedQueries } from "./saved";
@@ -743,6 +743,46 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.runQuery", () => run(false)),
     vscode.commands.registerCommand("dbclient.runAll", () => run(true)),
+    vscode.commands.registerCommand("dbclient.exportData", async (n?: DbNode) => {
+      if (n?.kind !== "object") return;
+      const FORMATS = [
+        { label: "CSV", ext: "csv", detail: "Comma-separated values with a header row" },
+        { label: "SQL INSERT statements", ext: "sql", detail: "One INSERT per row, to load the data into another database" },
+        { label: "JSON", ext: "json", detail: "An array of objects" },
+      ];
+      const fmt = await vscode.window.showQuickPick(FORMATS, { title: `Export ${n.obj.name}` });
+      if (!fmt) return;
+      const uri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file(`${n.obj.name}.${fmt.ext}`),
+        filters: { [fmt.label]: [fmt.ext] },
+        title: `Export ${n.obj.name}`,
+      });
+      if (!uri) return;
+      try {
+        const limit = Math.max(1, cfg().get<number>("exportMaxRows", 100000));
+        const { text, count, truncated } = await vscode.window.withProgress(
+          { location: vscode.ProgressLocation.Notification, title: `Exporting ${n.obj.name}…` },
+          async () => {
+            const d = await sessions.get(n.cfg.id, n.cfg.database);
+            const qn = await qualified(n);
+            const r = await d.query(`SELECT * FROM ${qn}`, limit);
+            const text =
+              fmt.ext === "csv"
+                ? toCsv(r.columns, r.rows)
+                : fmt.ext === "json"
+                  ? toJson(r.columns, r.rows)
+                  : toInserts(n.cfg.type, qn, (x) => d.quote(x), r.columns, r.rows) + "\n";
+            return { text, count: r.rows.length, truncated: !!r.truncated };
+          }
+        );
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(text, "utf8"));
+        const msg = `Exported ${count.toLocaleString()} row${count === 1 ? "" : "s"} to ${uri.fsPath}`;
+        if (truncated) vscode.window.showWarningMessage(`${msg}. Stopped at the limit of ${limit.toLocaleString()} rows (dbclient.exportMaxRows).`);
+        else vscode.window.showInformationMessage(msg);
+      } catch (e) {
+        vscode.window.showErrorMessage(`Export failed: ${errText(e)}`);
+      }
+    }),
     vscode.commands.registerCommand("dbclient.cancelQuery", async () => {
       if (!running.size) return void vscode.window.showInformationMessage("No query is running.");
       for (const c of [...running]) {

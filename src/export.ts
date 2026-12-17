@@ -19,6 +19,10 @@ export function toCsv(columns: string[], rows: unknown[][]): string {
   return [columns, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
+export function toJson(columns: string[], rows: unknown[][]): string {
+  return JSON.stringify(rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]]))), null, 2) + "\n";
+}
+
 /** One INSERT per row. `table` is already quoted. */
 export function toInserts(type: DbType, table: string, quote: (id: string) => string, columns: string[], rows: unknown[][]): string {
   const cols = columns.map(quote).join(", ");
