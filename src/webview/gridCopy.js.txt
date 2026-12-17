@@ -21,6 +21,7 @@ function markRow(rn, tr, ri) {
 }
 
 function markCell(td, ri, ci) {
+  td.dataset.ri = ri; td.dataset.ci = ci;
   if (selCell && selCell.ri === ri && selCell.ci === ci) td.classList.add('cellsel');
   td.addEventListener('click', () => {
     if (td.classList.contains('editing')) return;

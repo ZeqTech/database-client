@@ -1,0 +1,84 @@
+// ---- Right-click menu for rows and cells ----
+// Inlined into the grid webview script (shares `$`, `vscode`, `rows`, `columns`, `shown`, `view`, the staging
+// helpers from gridEdit and the selection state from gridCopy).
+let menuEl = null;
+
+function closeMenu() {
+  if (menuEl) { menuEl.remove(); menuEl = null; }
+}
+
+function showMenu(x, y, items) {
+  closeMenu();
+  const m = document.createElement('div');
+  m.className = 'ctxmenu';
+  items.forEach((it) => {
+    if (it === '-') { const s = document.createElement('div'); s.className = 'ctxsep'; m.appendChild(s); return; }
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ctxitem'; b.textContent = it.label; b.disabled = !!it.disabled;
+    b.onclick = () => { closeMenu(); it.run(); };
+    m.appendChild(b);
+  });
+  document.body.appendChild(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(0, Math.min(x, window.innerWidth - r.width - 4)) + 'px';
+  m.style.top = Math.max(0, Math.min(y, window.innerHeight - r.height - 4)) + 'px';
+  menuEl = m;
+}
+
+document.addEventListener('mousedown', (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+window.addEventListener('blur', closeMenu);
+$('out').addEventListener('scroll', closeMenu);
+
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+function copyRows(idx, format) {
+  vscode.postMessage({ type: 'copy', format, columns, rows: idx.map((i) => rows[i]) });
+}
+
+// Items that change data. Shown only for table views; disabled with a reason when they cannot work.
+function editItems(build) {
+  if (!edit) return [];
+  const reason = edit.readOnly ? ' (read-only connection)' : !edit.keyed ? ' (no primary key)' : '';
+  return build(!reason, reason);
+}
+
+function bindMenu(el, ri, ci) {
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    // Right-clicking inside the selection acts on all selected rows; elsewhere it acts on that row alone.
+    if (!selRows.has(ri)) { selRows = new Set(); selCell = ci >= 0 ? { ri, ci } : null; }
+    const targets = selRows.has(ri) ? shown.filter((i) => selRows.has(i)) : [ri];
+    const deleted = stg.dels.has(ri);
+    const allDeleted = targets.every((i) => stg.dels.has(i));
+    const items = [];
+    if (ci >= 0) items.push({ label: 'Copy cell', run: () => { const v = rows[ri][ci]; vscode.postMessage({ type: 'copy', format: 'text', text: v === null ? '' : String(v) }); } });
+    items.push({ label: 'Copy ' + (targets.length === 1 ? 'row' : plural(targets.length, 'row')), run: () => copyRows(targets, 'tsv') });
+    items.push({ label: 'Copy as INSERT', run: () => copyRows(targets, 'insert') });
+    items.push(...editItems((ok, why) => [
+      '-',
+      ...(ci >= 0 ? [
+        { label: 'Edit cell' + why, disabled: !ok || deleted, run: () => { const t = document.querySelector('td[data-ri="' + ri + '"][data-ci="' + ci + '"]'); if (t && t.ondblclick) t.ondblclick(); } },
+        { label: 'Set cell to NULL' + why, disabled: !ok || deleted, run: () => { targets.forEach((i) => { if (!stg.dels.has(i)) setEditQuiet(i, ci, null); }); stagedChanged(); } },
+      ] : []),
+      { label: (allDeleted ? 'Undo delete of ' : 'Delete ') + (targets.length === 1 ? 'row' : plural(targets.length, 'row')) + why, disabled: !ok,
+        run: () => { targets.forEach((i) => { if (allDeleted) stg.dels.delete(i); else stg.dels.add(i); }); stagedChanged(); } },
+      { label: 'Add row' + (edit.readOnly ? why : ''), disabled: edit.readOnly, run: () => { stg.adds.push(columns.map(() => undefined)); stagedChanged(); } },
+    ]));
+    view();
+    showMenu(e.clientX, e.clientY, items);
+  });
+}
+
+function bindNewRowMenu(td, ai, ci) {
+  td.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    showMenu(e.clientX, e.clientY, [
+      { label: 'Edit cell', run: () => td.ondblclick && td.ondblclick() },
+      { label: 'Set cell to NULL', run: () => { stg.adds[ai][ci] = null; stagedChanged(); } },
+      { label: 'Reset cell to default', run: () => { stg.adds[ai][ci] = undefined; stagedChanged(); } },
+      '-',
+      { label: 'Remove new row', run: () => { stg.adds.splice(ai, 1); stagedChanged(); } },
+    ]);
+  });
+}

@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import gridCopyJs from "./webview/gridCopy.js.txt";
 import gridEditJs from "./webview/gridEdit.js.txt";
+import gridMenuJs from "./webview/gridMenu.js.txt";
 import sqlEditorJs from "./webview/sqlEditor.js.txt";
 
 export interface GridData {
@@ -148,8 +149,6 @@ export function gridHtml(): string {
   .bar button.primary:hover:not(:disabled) { background:var(--vscode-button-hoverBackground); }
   #stagedInfo { margin:0 4px; font-weight:600; }
   td.act { padding:0 2px; text-align:center; width:1%; }
-  .rowbtn { background:transparent; color:inherit; padding:0 4px; opacity:.6; }
-  .rowbtn:hover { opacity:1; background:var(--vscode-toolbar-hoverBackground) !important; }
   td.chg { background:color-mix(in srgb, var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d) 28%, transparent) !important; }
   tr.new td { background:color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground, #81b88b) 22%, transparent); }
   tr.new td.null { opacity:.5; }
@@ -161,6 +160,10 @@ export function gridHtml(): string {
   tr.sel td { background:var(--vscode-list-activeSelectionBackground) !important; color:var(--vscode-list-activeSelectionForeground); }
   td.cellsel { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
   .rn { cursor:pointer; }
+  .ctxmenu { position:fixed; z-index:50; min-width:190px; padding:4px; background:var(--vscode-menu-background, var(--vscode-editorWidget-background)); color:var(--vscode-menu-foreground, var(--vscode-foreground)); border:1px solid var(--vscode-menu-border, var(--vscode-panel-border)); border-radius:5px; box-shadow:0 2px 10px rgba(0,0,0,.4); }
+  .ctxitem { display:block; width:100%; text-align:left; background:transparent !important; color:inherit; padding:4px 12px; border-radius:3px; }
+  .ctxitem:hover:not(:disabled) { background:var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)) !important; color:var(--vscode-menu-selectionForeground, inherit); }
+  .ctxsep { height:1px; margin:4px 6px; background:var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); }
   td.num { text-align:right; }
   td.null { opacity:.45; font-style:italic; }
   tbody tr:nth-child(even) { background:var(--vscode-list-hoverBackground); }
@@ -255,7 +258,6 @@ export function gridHtml(): string {
     const t = document.createElement('table');
     const head = t.createTHead().insertRow();
     head.appendChild(Object.assign(document.createElement('th'), { textContent: '#' }));
-    if (editActive()) head.appendChild(document.createElement('th'));
     columns.forEach((c, i) => {
       const th = document.createElement('th');
       th.textContent = c + (sortCol === i ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
@@ -267,12 +269,14 @@ export function gridHtml(): string {
       const tr = body.insertRow();
       const rn = tr.insertCell(); rn.className = 'rn'; rn.textContent = n + 1;
       markRow(rn, tr, ri);
+      bindMenu(rn, ri, -1);
       decorateRow(tr, ri);
       rows[ri].forEach((v, ci) => {
         const td = tr.insertCell();
         paintCell(td, v);
         decorateCell(td, ri, ci);
         markCell(td, ri, ci);
+        bindMenu(td, ri, ci);
       });
     });
     renderNewRows(body);
@@ -338,6 +342,7 @@ export function gridHtml(): string {
   };
 ${gridEditJs}
 ${gridCopyJs}
+${gridMenuJs}
 ${sqlEditorJs}
   vscode.postMessage({ type: 'ready' });
 </script></body></html>`;
