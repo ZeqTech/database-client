@@ -282,6 +282,16 @@
         "icon": "$(add)"
       },
       {
+        "command": "dbclient.createSchema",
+        "title": "New Schema…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.dropSchema",
+        "title": "Drop Schema…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.dropAllTables",
         "title": "Drop All Tables…",
         "category": "Database"
@@ -440,6 +450,16 @@
           "command": "dbclient.createTable",
           "when": "viewItem == schema",
           "group": "query@0"
+        },
+        {
+          "command": "dbclient.createSchema",
+          "when": "viewItem == database",
+          "group": "create@1"
+        },
+        {
+          "command": "dbclient.dropSchema",
+          "when": "viewItem == schema",
+          "group": "danger@1"
         },
         {
           "command": "dbclient.clearAllTables",

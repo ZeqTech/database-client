@@ -883,6 +883,45 @@ export function activate(ctx: vscode.ExtensionContext): void {
         vscode.window.showErrorMessage(errText(e));
       }
     }),
+    vscode.commands.registerCommand("dbclient.createSchema", async (n?: DbNode) => {
+      if (n?.kind !== "database") return;
+      const name = (
+        await vscode.window.showInputBox({
+          title: `New schema in ${n.database}`,
+          prompt: "Schema name",
+          validateInput: (v) => (v.trim() ? undefined : "Enter a name"),
+        })
+      )?.trim();
+      if (!name) return;
+      try {
+        const d = await sessions.get(n.cfg.id, n.database);
+        await d.query(`CREATE SCHEMA ${d.quote(name)}`, 1);
+        vscode.window.showInformationMessage(`Created schema ${name}.`);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
+    vscode.commands.registerCommand("dbclient.dropSchema", async (n?: DbNode) => {
+      if (n?.kind !== "schema") return;
+      // In MySQL a schema is a database, so this drops the database.
+      const mysql = n.cfg.type === "mysql";
+      const what = mysql ? "database" : "schema";
+      const ok = await confirmDanger(
+        `Drop ${what} "${n.schema}"?`,
+        `Every table, view and other object in it is deleted with its data. It cannot be undone.`,
+        mysql ? "Drop Database" : "Drop Schema"
+      );
+      if (!ok) return;
+      try {
+        const d = await sessions.get(n.cfg.id, n.cfg.database);
+        await d.query(mysql ? `DROP DATABASE ${d.quote(n.schema)}` : `DROP SCHEMA ${d.quote(n.schema)} CASCADE`, 1);
+        vscode.window.showInformationMessage(`Dropped ${what} ${n.schema}.`);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.clearAllTables", async (n?: DbNode) => {
       if (n?.kind !== "database") return;
       try {
