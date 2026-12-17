@@ -282,6 +282,11 @@
         "icon": "$(add)"
       },
       {
+        "command": "dbclient.createDatabase",
+        "title": "New Database…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.createSchema",
         "title": "New Schema…",
         "category": "Database"
@@ -450,6 +455,11 @@
           "command": "dbclient.createTable",
           "when": "viewItem == schema",
           "group": "query@0"
+        },
+        {
+          "command": "dbclient.createDatabase",
+          "when": "viewItem =~ /^(connection|connection-open)$/",
+          "group": "conn@1.5"
         },
         {
           "command": "dbclient.createSchema",

@@ -883,6 +883,28 @@ export function activate(ctx: vscode.ExtensionContext): void {
         vscode.window.showErrorMessage(errText(e));
       }
     }),
+    vscode.commands.registerCommand("dbclient.createDatabase", async (n?: DbNode) => {
+      const c = await connFrom(n);
+      if (!c) return;
+      if (c.type === "sqlite") return void vscode.window.showInformationMessage("A SQLite connection is a single database file.");
+      const name = (
+        await vscode.window.showInputBox({
+          title: `New database on ${c.name}`,
+          prompt: "Database name",
+          validateInput: (v) => (v.trim() ? undefined : "Enter a name"),
+        })
+      )?.trim();
+      if (!name) return;
+      try {
+        const d = await sessions.get(c.id, c.database);
+        // Not run in a transaction: servers refuse CREATE DATABASE inside one.
+        await d.query(`CREATE DATABASE ${d.quote(name)}`, 1);
+        vscode.window.showInformationMessage(`Created database ${name}.`);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.createSchema", async (n?: DbNode) => {
       if (n?.kind !== "database") return;
       const name = (
