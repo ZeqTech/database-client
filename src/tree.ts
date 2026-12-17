@@ -1,10 +1,13 @@
 import * as vscode from "vscode";
 import { ConnectionStore, describeConnectError, Sessions } from "./connections";
+import { SavedQueries, SavedQuery } from "./saved";
 import { CONNECTION_COLORS, ColumnInfo, ConnectionConfig, DbObject, Driver } from "./types";
 
 export type DbNode =
   | { kind: "group"; name: string }
   | { kind: "connection"; cfg: ConnectionConfig }
+  | { kind: "saved-folder"; cfg: ConnectionConfig }
+  | { kind: "saved"; cfg: ConnectionConfig; query: SavedQuery }
   | { kind: "database"; cfg: ConnectionConfig; database: string }
   | { kind: "schema"; cfg: ConnectionConfig; schema: string }
   | { kind: "object"; cfg: ConnectionConfig; schema?: string; obj: DbObject }
@@ -42,8 +45,9 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
   private readonly emitter = new vscode.EventEmitter<DbNode | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
 
-  constructor(private readonly store: ConnectionStore, private readonly sessions: Sessions) {
+  constructor(private readonly store: ConnectionStore, private readonly sessions: Sessions, private readonly saved: SavedQueries) {
     store.onDidChange(() => this.refresh());
+    saved.onDidChange(() => this.refresh());
     // Re-render a node when it connects so its Close button appears (disconnects refresh via the command).
     sessions.onDidChangeConnected((id) => {
       // VS Code finds the element by object identity, so pass the node instance it was given.
@@ -107,6 +111,23 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         item.tooltip = `${n.cfg.name}\n${TYPE_LABEL[n.cfg.type]} · ${where}\n${connected ? "Connected" : "Not connected (expand to connect)"}`;
         return item;
       }
+      case "saved-folder": {
+        const count = this.saved.list(n.cfg.id).length;
+        const item = new vscode.TreeItem("Saved queries", vscode.TreeItemCollapsibleState.Collapsed);
+        item.id = `saved:${n.cfg.id}:${this.sessions.epoch(n.cfg.id)}`;
+        item.description = String(count);
+        item.iconPath = new vscode.ThemeIcon("bookmark");
+        item.contextValue = "saved-folder";
+        return item;
+      }
+      case "saved": {
+        const item = new vscode.TreeItem(n.query.name, vscode.TreeItemCollapsibleState.None);
+        item.iconPath = new vscode.ThemeIcon("file-code");
+        item.tooltip = new vscode.MarkdownString().appendCodeblock(n.query.sql.slice(0, 600), "sql");
+        item.contextValue = "saved";
+        item.command = { command: "dbclient.openSaved", title: "Open Saved Query", arguments: [n] };
+        return item;
+      }
       case "database": {
         const item = new vscode.TreeItem(
           n.database,
@@ -167,20 +188,23 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         case "connection": {
           session = this.sessions.get(n.cfg.id);
           const d = await session;
+          const folder: DbNode[] = this.saved.list(n.cfg.id).length ? [{ kind: "saved-folder", cfg: n.cfg }] : [];
           if (d.listDatabases) {
             const dbs = await d.listDatabases();
             this.sessions.markConnected(n.cfg.id);
-            return dbs.map((database) => ({ kind: "database", cfg: { ...n.cfg, database }, database }));
+            return [...folder, ...dbs.map((database): DbNode => ({ kind: "database", cfg: { ...n.cfg, database }, database }))];
           }
           if (d.hasSchemas) {
             const schemas = await d.listSchemas();
             this.sessions.markConnected(n.cfg.id);
-            return schemas.map((schema) => ({ kind: "schema", cfg: n.cfg, schema }));
+            return [...folder, ...schemas.map((schema): DbNode => ({ kind: "schema", cfg: n.cfg, schema }))];
           }
           const objs = await d.listObjects();
           this.sessions.markConnected(n.cfg.id);
-          return objs.map((obj) => ({ kind: "object", cfg: n.cfg, obj }));
+          return [...folder, ...objs.map((obj): DbNode => ({ kind: "object", cfg: n.cfg, obj }))];
         }
+        case "saved-folder":
+          return this.saved.list(n.cfg.id).map((query): DbNode => ({ kind: "saved", cfg: n.cfg, query }));
         case "database": {
           const d = await this.sessions.get(n.cfg.id, n.database);
           const schemas = await d.listSchemas();

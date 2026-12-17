@@ -204,6 +204,28 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.saveQuery",
+        "title": "Save Query to Connection…",
+        "category": "Database",
+        "icon": "$(bookmark)"
+      },
+      {
+        "command": "dbclient.openSaved",
+        "title": "Open Saved Query",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.renameSaved",
+        "title": "Rename…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.deleteSaved",
+        "title": "Delete Saved Query",
+        "category": "Database",
+        "icon": "$(trash)"
+      },
+      {
         "command": "dbclient.pickHistory",
         "title": "Pick Query from History…",
         "category": "Database",
@@ -336,6 +358,21 @@
           "group": "query@2"
         },
         {
+          "command": "dbclient.openSaved",
+          "when": "viewItem == saved",
+          "group": "query@1"
+        },
+        {
+          "command": "dbclient.renameSaved",
+          "when": "viewItem == saved",
+          "group": "org@1"
+        },
+        {
+          "command": "dbclient.deleteSaved",
+          "when": "viewItem == saved",
+          "group": "danger@1"
+        },
+        {
           "command": "dbclient.createTable",
           "when": "viewItem == schema",
           "group": "query@0"
@@ -412,6 +449,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "dbclient.saveQuery",
+          "when": "editorLangId =~ /^(sql|zeqs-query)$/",
+          "group": "navigation@3"
+        },
         {
           "command": "dbclient.pickHistory",
           "when": "editorLangId =~ /^(sql|zeqs-query)$/",

@@ -7,6 +7,7 @@ import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
 import { toInserts, toTsv } from "./export";
 import { ago, QueryHistory } from "./history";
+import { SavedQueries } from "./saved";
 import { buildStatements, countChanges, parseChanges } from "./stage";
 import { buildCreateTable, isIntegerType, NewColumn, TYPE_CHOICES } from "./tableDesign";
 import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
@@ -35,7 +36,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const store = new ConnectionStore(ctx);
   warnLegacySsl(ctx, store);
   const sessions = new Sessions(store);
-  const tree = new DbTreeProvider(store, sessions);
+  const saved = new SavedQueries(ctx);
+  const tree = new DbTreeProvider(store, sessions, saved);
   const history = new QueryHistory(ctx);
   /** SQL editor URI -> connection id. */
   const bound = new Map<string, { id: string; database?: string }>();
@@ -547,6 +549,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (ok) {
         await sessions.disconnect(c.id);
         await history.clear(c.id);
+        await saved.removeForConnection(c.id);
         await store.remove(c.id);
       }
     }),
@@ -695,6 +698,34 @@ export function activate(ctx: vscode.ExtensionContext): void {
           updateStatus();
         }
       } else await openEditor(c, `${pick.sql}\n`);
+    }),
+    vscode.commands.registerCommand("dbclient.saveQuery", async () => {
+      const ed = vscode.window.activeTextEditor;
+      if (!ed) return;
+      const text = (ed.selection.isEmpty ? ed.document.getText() : ed.document.getText(ed.selection)).trim();
+      if (!text) return void vscode.window.showWarningMessage("Nothing to save.");
+      const b = bound.get(ed.document.uri.toString());
+      const c = (b ? store.get(b.id) : undefined) ?? (await pickConnection());
+      if (!c) return;
+      const first = text.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("--")) ?? text;
+      const name = (
+        await vscode.window.showInputBox({ title: `Save query to ${c.name}`, prompt: "Name", value: first.trim().slice(0, 60), validateInput: (v) => (v.trim() ? undefined : "Enter a name") })
+      )?.trim();
+      if (!name) return;
+      await saved.add(c.id, name, text);
+      vscode.window.setStatusBarMessage(`Saved "${name}" under ${c.name}`, 3000);
+    }),
+    vscode.commands.registerCommand("dbclient.openSaved", async (n?: DbNode) => {
+      if (n?.kind === "saved") await openEditor(n.cfg, `${n.query.sql}\n`);
+    }),
+    vscode.commands.registerCommand("dbclient.renameSaved", async (n?: DbNode) => {
+      if (n?.kind !== "saved") return;
+      const name = (await vscode.window.showInputBox({ title: "Rename saved query", value: n.query.name, validateInput: (v) => (v.trim() ? undefined : "Enter a name") }))?.trim();
+      if (name && name !== n.query.name) await saved.rename(n.query.id, name);
+    }),
+    vscode.commands.registerCommand("dbclient.deleteSaved", async (n?: DbNode) => {
+      if (n?.kind !== "saved") return;
+      if (await confirmDanger(`Delete saved query "${n.query.name}"?`, "It is removed from this connection.", "Delete")) await saved.remove(n.query.id);
     }),
     vscode.commands.registerCommand("dbclient.clearHistory", async () => {
       const c = await pickConnection();
