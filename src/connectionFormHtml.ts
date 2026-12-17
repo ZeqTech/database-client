@@ -175,7 +175,8 @@ export function connectionFormHtml(c?: ConnectionConfig, groups: string[] = []):
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
   const PORTS = { postgres: 5432, mysql: 3306 };
-  let autoPort = ${JSON.stringify(c?.port ?? null)};
+  // Only a saved port equal to its type's default keeps following the default; a custom saved port is left alone.
+  let autoPort = ${JSON.stringify(c && c.type !== 'sqlite' && c.port === ({ postgres: 5432, mysql: 3306 } as Record<string, number>)[c.type] ? c.port : null)};
   const dbType = () => document.querySelector('input[name=dbtype]:checked').value;
 
   function sync() {

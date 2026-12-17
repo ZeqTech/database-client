@@ -265,17 +265,17 @@
         },
         {
           "command": "dbclient.viewDdl",
-          "when": "viewItem =~ /^(connection|connection-open|schema|table|view)$/",
+          "when": "viewItem =~ /^(connection|connection-open|database|schema|table|view)$/",
           "group": "ddl@1"
         },
         {
           "command": "dbclient.copyDdl",
-          "when": "viewItem =~ /^(connection|connection-open|schema|table|view)$/",
+          "when": "viewItem =~ /^(connection|connection-open|database|schema|table|view)$/",
           "group": "ddl@2"
         },
         {
           "command": "dbclient.exportDdl",
-          "when": "viewItem =~ /^(connection|connection-open|schema|table|view)$/",
+          "when": "viewItem =~ /^(connection|connection-open|database|schema|table|view)$/",
           "group": "ddl@3"
         },
         {

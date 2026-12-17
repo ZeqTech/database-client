@@ -26,6 +26,11 @@ export class PostgresDriver implements Driver {
     return `"${id.replace(/"/g, '""')}"`;
   }
 
+  async listDatabases(): Promise<string[]> {
+    const r = await this.pool.query("select datname from pg_database where not datistemplate and datallowconn order by datname");
+    return r.rows.map((x) => x.datname);
+  }
+
   async listSchemas(): Promise<string[]> {
     const r = await this.pool.query(
       `select schema_name from information_schema.schemata

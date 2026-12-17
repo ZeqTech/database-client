@@ -5,6 +5,7 @@ import { CONNECTION_COLORS, ColumnInfo, ConnectionConfig, DbObject, Driver } fro
 export type DbNode =
   | { kind: "group"; name: string }
   | { kind: "connection"; cfg: ConnectionConfig }
+  | { kind: "database"; cfg: ConnectionConfig; database: string }
   | { kind: "schema"; cfg: ConnectionConfig; schema: string }
   | { kind: "object"; cfg: ConnectionConfig; schema?: string; obj: DbObject }
   | { kind: "column"; cfg: ConnectionConfig; schema?: string; table: string; col: ColumnInfo }
@@ -106,6 +107,15 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         item.tooltip = `${n.cfg.name}\n${TYPE_LABEL[n.cfg.type]} · ${where}\n${connected ? "Connected" : "Not connected (expand to connect)"}`;
         return item;
       }
+      case "database": {
+        const item = new vscode.TreeItem(
+          n.database,
+          n.database === n.cfg.database ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed
+        );
+        item.iconPath = new vscode.ThemeIcon("database");
+        item.contextValue = "database";
+        return item;
+      }
       case "schema": {
         const item = new vscode.TreeItem(
           n.schema,
@@ -157,6 +167,11 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         case "connection": {
           session = this.sessions.get(n.cfg.id);
           const d = await session;
+          if (d.listDatabases) {
+            const dbs = await d.listDatabases();
+            this.sessions.markConnected(n.cfg.id);
+            return dbs.map((database) => ({ kind: "database", cfg: { ...n.cfg, database }, database }));
+          }
           if (d.hasSchemas) {
             const schemas = await d.listSchemas();
             this.sessions.markConnected(n.cfg.id);
@@ -166,13 +181,18 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
           this.sessions.markConnected(n.cfg.id);
           return objs.map((obj) => ({ kind: "object", cfg: n.cfg, obj }));
         }
+        case "database": {
+          const d = await this.sessions.get(n.cfg.id, n.database);
+          const schemas = await d.listSchemas();
+          return schemas.map((schema) => ({ kind: "schema", cfg: n.cfg, schema }));
+        }
         case "schema": {
-          const d = await this.sessions.get(n.cfg.id);
+          const d = await this.sessions.get(n.cfg.id, n.cfg.database);
           const objs = await d.listObjects(n.schema);
           return objs.map((obj) => ({ kind: "object", cfg: n.cfg, schema: n.schema, obj }));
         }
         case "object": {
-          const d = await this.sessions.get(n.cfg.id);
+          const d = await this.sessions.get(n.cfg.id, n.cfg.database);
           const cols = await d.listColumns(n.obj.name, n.schema);
           return cols.map((col) => ({ kind: "column", cfg: n.cfg, schema: n.schema, table: n.obj.name, col }));
         }

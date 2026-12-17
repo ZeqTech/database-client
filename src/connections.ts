@@ -84,16 +84,20 @@ export class Sessions {
 
   constructor(private readonly store: ConnectionStore) {}
 
-  get(id: string): Promise<Driver> {
-    let p = this.drivers.get(id);
+  /** `database` opens a driver on another database of the same server (Postgres); omitted or equal to the saved one uses the base session. */
+  get(id: string, database?: string): Promise<Driver> {
+    const base = this.store.get(id)?.database;
+    const key = database && database !== base ? `${id}\0${database}` : id;
+    let p = this.drivers.get(key);
     if (!p) {
       p = (async () => {
         const cfg = this.store.get(id);
         if (!cfg) throw new Error("Connection no longer exists");
-        return createDriver(cfg, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs());
+        const used = key === id ? cfg : { ...cfg, database };
+        return createDriver(used, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs());
       })();
-      p.catch(() => this.drivers.delete(id));
-      this.drivers.set(id, p);
+      p.catch(() => this.drivers.delete(key));
+      this.drivers.set(key, p);
     }
     return p;
   }
@@ -121,16 +125,20 @@ export class Sessions {
   async disconnect(id: string, opts: { only?: Promise<Driver>; collapse?: boolean } = {}): Promise<void> {
     const p = this.drivers.get(id);
     if (opts.only && p !== opts.only) return;
+    // Per-database sessions of this connection go down with the base one.
+    const extra = [...this.drivers.keys()].filter((k) => k.startsWith(`${id}\0`));
+    const all = [p, ...extra.map((k) => this.drivers.get(k))].filter((x): x is Promise<Driver> => !!x);
     this.drivers.delete(id);
+    extra.forEach((k) => this.drivers.delete(k));
     if (this.connected.delete(id)) this.changed.fire(id);
     if (opts.collapse) this.epochs.set(id, this.epoch(id) + 1);
-    if (!p) return;
-    const closed = p.then((d) => d.close()).catch(() => {});
+    if (!all.length) return;
+    const closed = Promise.all(all.map((x) => x.then((d) => d.close()).catch(() => {})));
     await Promise.race([closed, new Promise<void>((r) => setTimeout(r, CLOSE_TIMEOUT_MS))]);
   }
 
   async disposeAll(): Promise<void> {
-    await Promise.all([...this.drivers.keys()].map((id) => this.disconnect(id)));
+    await Promise.all([...new Set([...this.drivers.keys()].map((k) => k.split("\0")[0]))].map((id) => this.disconnect(id)));
   }
 }
 

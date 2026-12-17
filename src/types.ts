@@ -87,6 +87,8 @@ export interface Driver {
   /** True when objects live under schemas/databases (Postgres, MySQL). */
   readonly hasSchemas: boolean;
   quote(identifier: string): string;
+  /** Databases on the server that can be browsed (Postgres, where each database needs its own connection). */
+  listDatabases?(): Promise<string[]>;
   listSchemas(): Promise<string[]>;
   listObjects(schema?: string): Promise<DbObject[]>;
   listColumns(table: string, schema?: string): Promise<ColumnInfo[]>;

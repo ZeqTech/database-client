@@ -33,16 +33,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const sessions = new Sessions(store);
   const tree = new DbTreeProvider(store, sessions);
   /** SQL editor URI -> connection id. */
-  const bound = new Map<string, string>();
+  const bound = new Map<string, { id: string; database?: string }>();
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   status.command = "dbclient.selectConnection";
   const updateStatus = () => {
     const ed = vscode.window.activeTextEditor;
     if (!ed || !QUERY_LANGS.has(ed.document.languageId)) return status.hide();
-    const id = bound.get(ed.document.uri.toString());
-    const c = id ? store.get(id) : undefined;
-    status.text = `$(database) ${c ? c.name : "No connection"}`;
+    const b = bound.get(ed.document.uri.toString());
+    const c = b ? store.get(b.id) : undefined;
+    status.text = `$(database) ${c ? c.name + (b?.database && b.database !== c.database ? ` / ${b.database}` : "") : "No connection"}`;
     status.tooltip = "Select database connection for this SQL editor";
     status.show();
   };
@@ -71,7 +71,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   const openEditor = async (c: ConnectionConfig, content: string) => {
     const doc = await vscode.workspace.openTextDocument({ language: "zeqs-query", content });
-    bound.set(doc.uri.toString(), c.id);
+    bound.set(doc.uri.toString(), { id: c.id, database: c.database });
     await vscode.window.showTextDocument(doc);
     updateStatus();
   };
@@ -95,14 +95,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
   };
 
   const qualified = async (n: Extract<DbNode, { kind: "object" }>) => {
-    const d = await sessions.get(n.cfg.id);
+    const d = await sessions.get(n.cfg.id, n.cfg.database);
     return n.schema ? `${d.quote(n.schema)}.${d.quote(n.obj.name)}` : d.quote(n.obj.name);
   };
 
   /** DDL for the node's scope: one table/view, one schema, or the whole connection. */
   const loadDdl = (c: ConnectionConfig, n?: DbNode) =>
     vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "Loading DDL…" }, async () => {
-      const d = await sessions.get(c.id);
+      const d = await sessions.get(c.id, c.database);
       let schema: string | undefined;
       let table: string | undefined;
       if (n?.kind === "schema") schema = n.schema;
@@ -139,7 +139,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       create || GridPanel.has(key) ? GridPanel.show(key, `Results — ${c.name}`, () => {}) : undefined;
     setRun(`$(sync~spin) Running on ${c.name}…`, { tooltip: sql.trim().slice(0, 300) });
     try {
-      const d = await sessions.get(c.id);
+      const d = await sessions.get(c.id, c.database);
       const r = await d.query(sql, cfg().get<number>("maxRows", 10000));
       const hasRows = r.columns.length > 0;
       const summary = hasRows ? rowsText(r.rows.length, r.truncated) : `${r.affected ?? 0} row(s) affected`;
@@ -166,11 +166,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const ed = vscode.window.activeTextEditor;
     if (!ed) return;
     const key = ed.document.uri.toString();
-    let c = bound.get(key) ? store.get(bound.get(key)!) : undefined;
+    const b = bound.get(key);
+    let c = b ? store.get(b.id) : undefined;
+    if (c && b?.database) c = { ...c, database: b.database };
     if (!c) {
       c = await pickConnection();
       if (!c) return;
-      bound.set(key, c.id);
+      bound.set(key, { id: c.id, database: c.database });
       updateStatus();
     }
     let sql: string;
@@ -186,7 +188,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   const openTable = async (n: Extract<DbNode, { kind: "object" }>) => {
     const size = cfg().get<number>("pageSize", 100);
-    const d = await sessions.get(n.cfg.id);
+    const d = await sessions.get(n.cfg.id, n.cfg.database);
     const qn = await qualified(n);
     let page = 0;
     let total: number | undefined;
@@ -244,7 +246,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     };
 
     const grid = GridPanel.show(
-      `table:${n.cfg.id}:${label}`,
+      `table:${n.cfg.id}:${n.cfg.database ?? ""}:${label}`,
       label,
       (m) => {
         if (m.type === "page" && !custom) {
@@ -371,7 +373,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const c = await connFrom(n);
       if (!c) return;
       try {
-        const d = await sessions.get(c.id);
+        const d = await sessions.get(c.id, c.database);
         let schema: string | undefined;
         let focus: string | undefined;
         if (n?.kind === "schema") schema = n.schema;
@@ -384,7 +386,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
           if (!schema) return;
         }
         const label = schema ? `${c.name} / ${schema}` : c.name;
-        await showDiagram(`${c.id}:${schema ?? ""}`, label, () => d.getDiagram(schema), focus);
+        await showDiagram(`${c.id}:${c.database ?? ""}:${schema ?? ""}`, label, () => d.getDiagram(schema), focus);
       } catch (e) {
         vscode.window.showErrorMessage(errText(e));
       }
@@ -406,7 +408,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       });
       if (!pick) return;
       try {
-        const d = await sessions.get(n.cfg.id);
+        const d = await sessions.get(n.cfg.id, n.cfg.database);
         const cols = await d.listColumns(n.obj.name, n.schema);
         const names = cols.map((c) => d.quote(c.name));
         const keys = cols.filter((c) => c.primaryKey).map((c) => d.quote(c.name));
@@ -456,7 +458,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (!ed) return;
       const c = await pickConnection();
       if (c) {
-        bound.set(ed.document.uri.toString(), c.id);
+        bound.set(ed.document.uri.toString(), { id: c.id, database: c.database });
         updateStatus();
       }
     }),
