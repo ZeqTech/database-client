@@ -31,7 +31,7 @@ current() { node -p "require('./package.json').version"; }
 
 bump() {
   # --no-git-tag-version: this is not necessarily a git repo, and we only want the file edit.
-  pnpm.cmd version "$1" --no-git-tag-version --allow-same-version >/dev/null
+  pnpm.cmd version "$1" --no-git-tag-version --allow-same-version
   echo "Version: $(current)"
 }
 
@@ -57,12 +57,13 @@ case "$cmd" in
   typecheck) pnpm.cmd run typecheck ;;
   package) pnpm.cmd run package ;;
   release)
+    echo "Releasing ${2:-} version"
     case "${2:-}" in
       major | minor | patch)
         bump "$2"
         node scripts/changelog.js --write
         pnpm.cmd run package
-        git add CHANGELOG.md package.json pnpm-lock.json
+        git add CHANGELOG.md package.json pnpm-lock.yaml
         git commit -m "Release v$(current)"
         git tag "v$(current)"
         ;;
