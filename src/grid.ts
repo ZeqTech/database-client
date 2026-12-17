@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import gridEditJs from "./webview/gridEdit.js.txt";
 import sqlEditorJs from "./webview/sqlEditor.js.txt";
 
 export interface GridData {
@@ -12,6 +13,10 @@ export interface GridData {
   editor?: boolean;
   /** Initial SQL text; only applied the first time. */
   initSql?: string;
+  /** Table views: how rows can be edited. Absent for query results. */
+  edit?: { pk: number[]; keyed: boolean; readOnly: boolean };
+  /** Staged changes to put back after a reopen (opaque; produced by the webview). */
+  restore?: unknown;
 }
 
 export interface GridMessage {
@@ -20,6 +25,9 @@ export interface GridMessage {
   sql?: string;
   start?: number;
   end?: number;
+  count?: number;
+  changes?: unknown;
+  state?: unknown;
 }
 
 /** A webview panel showing a result grid. Panels are reused by key. */
@@ -29,6 +37,7 @@ export class GridPanel {
   private ready = false;
   private pending?: GridData;
   private handler: (msg: GridMessage) => void;
+  private closeHandler?: () => void;
 
   private constructor(
     private readonly key: string,
@@ -36,7 +45,10 @@ export class GridPanel {
     handler: (msg: GridMessage) => void
   ) {
     this.handler = handler;
-    panel.onDidDispose(() => GridPanel.open.delete(key));
+    panel.onDidDispose(() => {
+      GridPanel.open.delete(key);
+      this.closeHandler?.();
+    });
     panel.webview.onDidReceiveMessage(async (m) => {
       if (m.type === "ready") {
         this.ready = true;
@@ -88,6 +100,16 @@ export class GridPanel {
     return g;
   }
 
+  /** Runs when the user closes the tab (not when it is replaced by a reload). */
+  onClose(fn: (() => void) | undefined): void {
+    this.closeHandler = fn;
+  }
+
+  /** Sends any message to the webview (post() is for data). */
+  post2(msg: { type: string; [k: string]: unknown }): void {
+    if (this.ready) this.panel.webview.postMessage(msg);
+  }
+
   post(data: GridData): void {
     if (this.ready) this.panel.webview.postMessage(data);
     else this.pending = data;
@@ -112,6 +134,20 @@ export function gridHtml(): string {
   table { border-collapse:collapse; font-family:var(--vscode-editor-font-family); font-size:var(--vscode-editor-font-size); }
   th { position:sticky; top:0; background:var(--vscode-editorGroupHeader-tabsBackground); text-align:left; cursor:pointer; user-select:none; z-index:1; }
   th, td { border:1px solid var(--vscode-panel-border); padding:3px 8px; max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar button.primary { color:var(--vscode-button-foreground); background:var(--vscode-button-background); }
+  .bar button.primary:hover:not(:disabled) { background:var(--vscode-button-hoverBackground); }
+  #stagedInfo { margin:0 4px; font-weight:600; }
+  td.act { padding:0 2px; text-align:center; width:1%; }
+  .rowbtn { background:transparent; color:inherit; padding:0 4px; opacity:.6; }
+  .rowbtn:hover { opacity:1; background:var(--vscode-toolbar-hoverBackground) !important; }
+  td.chg { background:color-mix(in srgb, var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d) 28%, transparent) !important; }
+  tr.new td { background:color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground, #81b88b) 22%, transparent); }
+  tr.new td.null { opacity:.5; }
+  tr.del td { background:color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground, #c74e39) 25%, transparent) !important; text-decoration:line-through; opacity:.7; }
+  tr.del td.act { text-decoration:none; }
+  td.editing { padding:0; }
+  .cell-in { width:calc(100% - 44px); min-width:80px; box-sizing:border-box; padding:2px 6px; }
+  .nullbtn { padding:1px 4px; font-size:10px; margin-left:2px; }
   td.num { text-align:right; }
   td.null { opacity:.45; font-style:italic; }
   tbody tr:nth-child(even) { background:var(--vscode-list-hoverBackground); }
@@ -146,6 +182,13 @@ export function gridHtml(): string {
     <span id="pager" hidden>
       <button id="prev">◀</button> <span id="page"></span> <button id="next">▶</button>
     </span>
+    <span id="stageBar" hidden>
+      <button id="addRow" title="Stage a new row">＋ Row</button>
+      <span id="stagedInfo"></span>
+      <button id="commit" class="primary" disabled>Commit</button>
+      <button id="discard" disabled>Discard</button>
+    </span>
+    <span id="editNote" class="hint"></span>
     <input id="filter" placeholder="Filter rows…">
     <button id="refresh" hidden>↻</button>
     <button id="export">Export CSV</button>
@@ -188,6 +231,7 @@ export function gridHtml(): string {
     const t = document.createElement('table');
     const head = t.createTHead().insertRow();
     head.appendChild(Object.assign(document.createElement('th'), { textContent: '#' }));
+    if (editActive()) head.appendChild(document.createElement('th'));
     columns.forEach((c, i) => {
       const th = document.createElement('th');
       th.textContent = c + (sortCol === i ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
@@ -198,12 +242,14 @@ export function gridHtml(): string {
     idx.forEach((ri, n) => {
       const tr = body.insertRow();
       const rn = tr.insertCell(); rn.className = 'rn'; rn.textContent = n + 1;
-      rows[ri].forEach((v) => {
+      decorateRow(tr, ri);
+      rows[ri].forEach((v, ci) => {
         const td = tr.insertCell();
-        if (v === null) { td.textContent = 'NULL'; td.className = 'null'; }
-        else { td.textContent = String(v); if (typeof v === 'number') td.className = 'num'; td.title = String(v); }
+        paintCell(td, v);
+        decorateCell(td, ri, ci);
       });
     });
+    renderNewRows(body);
     out.appendChild(t);
   }
 
@@ -215,8 +261,10 @@ export function gridHtml(): string {
 
   window.addEventListener('message', (e) => {
     const m = e.data;
+    if (m.type === 'commitError') { stagedUi(); $('commit').disabled = false; $('discard').disabled = false; $('editNote').textContent = 'Commit failed: ' + m.error; return; }
     if (m.type !== 'data') return;
     onEditorMessage(m);
+    onEditData(m);
     if (m.error) {
       columns = []; rows = [];
       $('info').textContent = 'Error';
@@ -255,6 +303,7 @@ export function gridHtml(): string {
     const objs = shown.map((i) => Object.fromEntries(columns.map((c, j) => [c, rows[i][j]])));
     vscode.postMessage({ type: 'export', ext: 'json', content: JSON.stringify(objs, null, 2) + '\\n' });
   };
+${gridEditJs}
 ${sqlEditorJs}
   vscode.postMessage({ type: 'ready' });
 </script></body></html>`;

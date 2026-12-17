@@ -1,0 +1,162 @@
+// ---- Staged editing for the table view ----
+// Inlined into the grid webview script (shares `$`, `vscode`, `rows`, `columns`, `view`).
+// Nothing is written until Commit; the extension host keeps a copy so closing the tab can offer to commit.
+let edit = null; // { pk: number[], keyed: boolean, readOnly: boolean } for an editable table view
+let stg = { edits: new Map(), dels: new Set(), adds: [] };
+const editActive = () => !!edit && !edit.readOnly;
+const canKey = () => editActive() && edit.keyed;
+const stagedCount = () => stg.edits.size + stg.dels.size + stg.adds.length;
+
+function paintCell(td, v) {
+  td.className = '';
+  td.title = '';
+  if (v === null) { td.textContent = 'NULL'; td.className = 'null'; }
+  else if (v === undefined) { td.textContent = 'DEFAULT'; td.className = 'null'; }
+  else { td.textContent = String(v); if (typeof v === 'number') td.className = 'num'; td.title = String(v); }
+}
+
+function buildChanges() {
+  const key = (ri) => Object.fromEntries(edit.pk.map((i) => [columns[i], rows[ri][i]]));
+  const updates = [], deletes = [], inserts = [];
+  stg.edits.forEach((m, ri) => {
+    if (stg.dels.has(ri)) return;
+    updates.push({ key: key(ri), set: Object.fromEntries([...m].map(([ci, v]) => [columns[ci], v])) });
+  });
+  stg.dels.forEach((ri) => deletes.push({ key: key(ri) }));
+  stg.adds.forEach((a) => {
+    const values = {};
+    a.forEach((v, ci) => { if (v !== undefined) values[columns[ci]] = v; });
+    inserts.push({ values });
+  });
+  return { updates, deletes, inserts };
+}
+
+function stagedUi() {
+  const n = stagedCount();
+  $('stageBar').hidden = !editActive();
+  $('stagedInfo').textContent = n ? n + ' staged' : '';
+  $('commit').disabled = !n;
+  $('discard').disabled = !n;
+  $('editNote').textContent = !edit ? '' : edit.readOnly ? 'Read-only connection' : !edit.keyed ? 'No primary key: existing rows cannot be edited or deleted' : '';
+}
+
+function syncStaged() {
+  const n = stagedCount();
+  vscode.postMessage({
+    type: 'staged', count: n,
+    changes: n && editActive() ? buildChanges() : null,
+    state: {
+      edits: [...stg.edits].map(([ri, m]) => [ri, [...m]]),
+      dels: [...stg.dels],
+      adds: stg.adds.map((a) => a.map((v) => (v === undefined ? { d: 1 } : { v }))),
+    },
+  });
+}
+
+function stagedChanged() { stagedUi(); syncStaged(); view(); }
+
+function resetStaged(restore) {
+  stg = { edits: new Map(), dels: new Set(), adds: [] };
+  if (restore) {
+    (restore.edits || []).forEach(([ri, cells]) => stg.edits.set(ri, new Map(cells)));
+    (restore.dels || []).forEach((ri) => stg.dels.add(ri));
+    (restore.adds || []).forEach((a) => stg.adds.push(a.map((c) => (c.d ? undefined : c.v))));
+  }
+  stagedUi();
+  syncStaged();
+}
+
+function setEdit(ri, ci, value) {
+  const orig = rows[ri][ci];
+  const same = value === null ? orig === null : orig !== null && String(orig) === value;
+  let m = stg.edits.get(ri);
+  if (same) { if (m) { m.delete(ci); if (!m.size) stg.edits.delete(ri); } }
+  else { if (!m) { m = new Map(); stg.edits.set(ri, m); } m.set(ci, value); }
+  stagedChanged();
+}
+
+function startEditor(td, current, done) {
+  td.textContent = '';
+  td.classList.add('editing');
+  const inp = document.createElement('input');
+  inp.className = 'cell-in';
+  inp.value = current === null || current === undefined ? '' : String(current);
+  const nb = document.createElement('button');
+  nb.type = 'button'; nb.className = 'nullbtn'; nb.textContent = 'NULL';
+  let finished = false, touched = false;
+  const fin = (v) => { if (finished) return; finished = true; done(v); };
+  inp.oninput = () => { touched = true; };
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') fin(!touched && current == null ? undefined : inp.value);
+    else if (e.key === 'Escape') fin(undefined);
+  };
+  inp.onblur = () => fin(!touched && current == null ? undefined : inp.value);
+  nb.onmousedown = (e) => { e.preventDefault(); fin(null); };
+  td.append(inp, nb);
+  inp.focus(); inp.select();
+}
+
+function actionCell(tr, label, title, onclick) {
+  const td = tr.insertCell();
+  td.className = 'act';
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'rowbtn'; b.textContent = label; b.title = title;
+  b.onclick = onclick;
+  td.appendChild(b);
+}
+
+// Called by view() for each existing row, after its '#' cell.
+function decorateRow(tr, ri) {
+  if (!editActive()) return;
+  const deleted = stg.dels.has(ri);
+  if (deleted) tr.classList.add('del');
+  if (edit.keyed) actionCell(tr, deleted ? '↩' : '🗑', deleted ? 'Keep this row' : 'Delete this row', () => {
+    if (stg.dels.has(ri)) stg.dels.delete(ri); else stg.dels.add(ri);
+    stagedChanged();
+  }); else tr.insertCell().className = 'act';
+}
+
+// Called by view() for each existing cell.
+function decorateCell(td, ri, ci) {
+  if (!editActive() || !edit.keyed) return;
+  const m = stg.edits.get(ri);
+  if (m && m.has(ci)) { paintCell(td, m.get(ci)); td.classList.add('chg'); }
+  if (stg.dels.has(ri)) return;
+  td.ondblclick = () => {
+    const cur = m && m.has(ci) ? m.get(ci) : rows[ri][ci];
+    startEditor(td, cur, (v) => { if (v === undefined) view(); else setEdit(ri, ci, v); });
+  };
+}
+
+// Called by view() after the existing rows.
+function renderNewRows(body) {
+  if (!editActive()) return;
+  stg.adds.forEach((a, ai) => {
+    const tr = body.insertRow();
+    tr.classList.add('new');
+    const rn = tr.insertCell(); rn.className = 'rn'; rn.textContent = '+';
+    actionCell(tr, '✕', 'Remove this new row', () => { stg.adds.splice(ai, 1); stagedChanged(); });
+    columns.forEach((_, ci) => {
+      const td = tr.insertCell();
+      paintCell(td, a[ci]);
+      if (a[ci] !== undefined) td.classList.add('chg');
+      td.ondblclick = () => startEditor(td, a[ci], (v) => {
+        if (v === undefined) { view(); return; }
+        a[ci] = v; stagedChanged();
+      });
+    });
+  });
+}
+
+function onEditData(m) {
+  edit = m.edit || null;
+  resetStaged(m.restore);
+}
+
+$('addRow').onclick = () => { stg.adds.push(columns.map(() => undefined)); stagedChanged(); };
+$('discard').onclick = () => { resetStaged(); view(); };
+$('commit').onclick = () => {
+  $('commit').disabled = true; $('discard').disabled = true;
+  $('editNote').textContent = 'Committing…';
+  vscode.postMessage({ type: 'commit', changes: buildChanges() });
+};

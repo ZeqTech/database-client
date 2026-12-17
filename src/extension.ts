@@ -5,7 +5,8 @@ import { showDiagram } from "./diagram";
 import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
-import { CONNECTION_COLORS, ConnColor, ConnectionConfig } from "./types";
+import { buildStatements, countChanges, parseChanges } from "./stage";
+import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
 import { checkForUpdates, reinstall } from "./updater";
 import { statementAt } from "./util";
 
@@ -186,11 +187,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
     await runSql(c, sql);
   };
 
-  const openTable = async (n: Extract<DbNode, { kind: "object" }>) => {
+  const openTable = async (n: Extract<DbNode, { kind: "object" }>, restore?: { state: unknown; page: number }) => {
     const size = cfg().get<number>("pageSize", 100);
     const d = await sessions.get(n.cfg.id, n.cfg.database);
     const qn = await qualified(n);
-    let page = 0;
+    let page = restore?.page ?? 0;
+    let restoreState = restore?.state;
+    /** Latest staged edits reported by the table view; kept here so closing the tab can offer to commit them. */
+    let staged: { count: number; changes?: unknown; state?: unknown } = { count: 0 };
+    let tableCols: ColumnInfo[] = [];
+    if (n.obj.kind === "table") tableCols = await d.listColumns(n.obj.name, n.schema).catch(() => []);
+    const pkNames = tableCols.filter((c) => c.primaryKey).map((c) => c.name);
     let total: number | undefined;
     let custom = false;
     const label = n.schema ? `${n.schema}.${n.obj.name}` : n.obj.name;
@@ -209,7 +216,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
           info: `${label} · ${range}${total !== undefined ? ` of ${total.toLocaleString()}` : ""} · ${r.elapsedMs} ms`,
           paging: { page, hasPrev: page > 0, hasNext },
           editor: true,
+          edit:
+            n.obj.kind === "table"
+              ? {
+                  pk: pkNames.map((p) => r.columns.indexOf(p)),
+                  keyed: pkNames.length > 0 && pkNames.every((p) => r.columns.includes(p)),
+                  readOnly: !!store.get(n.cfg.id)?.readOnly,
+                }
+              : undefined,
+          restore: restoreState,
         });
+        restoreState = undefined;
+        staged = { count: 0 };
       } catch (e) {
         grid.post({ type: "data", error: errText(e) });
       }
@@ -245,10 +263,45 @@ export function activate(ctx: vscode.ExtensionContext): void {
       }
     };
 
+    /** Applies staged changes in one transaction. */
+    const commit = async (raw: unknown) => {
+      const changes = parseChanges(raw, tableCols.map((c) => c.name));
+      const statements = buildStatements(n.cfg.type, qn, (x) => d.quote(x), changes);
+      if (!statements.length) return 0;
+      await d.runBatch(statements);
+      return countChanges(changes);
+    };
+
     const grid = GridPanel.show(
       `table:${n.cfg.id}:${n.cfg.database ?? ""}:${label}`,
       label,
-      (m) => {
+      async (m) => {
+        if (m.type === "staged") {
+          staged = { count: m.count ?? 0, changes: m.changes, state: m.state };
+          return;
+        }
+        if (m.type === "commit") {
+          try {
+            await commit(m.changes);
+            staged = { count: 0 };
+            custom = false;
+            await load();
+            void countRows();
+          } catch (e) {
+            grid.post2({ type: "commitError", error: errText(e) });
+          }
+          return;
+        }
+        // Leaving the current view (page, reload, custom SQL) with staged edits needs a yes.
+        if (staged.count && ["page", "refresh", "reset", "run"].includes(m.type)) {
+          const ok = await vscode.window.showWarningMessage(
+            `Discard ${staged.count} staged change${staged.count === 1 ? "" : "s"} in ${label}?`,
+            { modal: true },
+            "Discard"
+          );
+          if (!ok) return;
+          staged = { count: 0 };
+        }
         if (m.type === "page" && !custom) {
           page = Math.max(0, page + (m.dir ?? 0));
           load();
@@ -261,6 +314,27 @@ export function activate(ctx: vscode.ExtensionContext): void {
       },
       vscode.ViewColumn.Active
     );
+    grid.onClose(async () => {
+      const s = staged;
+      if (!s.count) return;
+      staged = { count: 0 };
+      const pick = await vscode.window.showWarningMessage(
+        `${label} has ${s.count} uncommitted change${s.count === 1 ? "" : "s"}. Closing it discards them.`,
+        { modal: true },
+        "Commit",
+        "Keep Editing"
+      );
+      if (pick === "Commit") {
+        try {
+          await commit(s.changes);
+          vscode.window.showInformationMessage(`Committed ${s.count} change${s.count === 1 ? "" : "s"} to ${label}.`);
+          return;
+        } catch (e) {
+          vscode.window.showErrorMessage(`Commit failed: ${errText(e)}`);
+        }
+      }
+      if (pick) void openTable(n, { state: s.state, page });
+    });
     grid.post({ type: "data", editor: true, initSql: `SELECT * FROM ${qn} LIMIT 100;`, info: "Loading…" });
     await load();
     countRows();
