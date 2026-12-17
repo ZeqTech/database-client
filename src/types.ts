@@ -40,6 +40,8 @@ export interface ConnectionConfig {
   /** Folder the connection is listed under in the tree. */
   group?: string;
   color?: ConnColor;
+  /** Only statements that read are allowed on this connection. */
+  readOnly?: boolean;
 }
 
 export interface QueryResult {
@@ -97,5 +99,7 @@ export interface Driver {
   /** CREATE statements for one table/view, or for everything in a schema (the whole database for SQLite). */
   getDdl(schema?: string, table?: string): Promise<string>;
   query(sql: string, maxRows: number): Promise<QueryResult>;
+  /** Runs the statements in one transaction (all or nothing); returns the rows affected. */
+  runBatch(statements: string[]): Promise<number>;
   close(): Promise<void>;
 }

@@ -140,6 +140,27 @@ export class SqliteDriver implements Driver {
     };
   }
 
+  async runBatch(statements: string[]): Promise<number> {
+    const db = await this.open();
+    let affected = 0;
+    db.exec("BEGIN");
+    try {
+      for (const s of statements) {
+        db.exec(s);
+        affected += db.getRowsModified();
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+      throw e;
+    }
+    fs.writeFileSync(this.file, Buffer.from(db.export()));
+    this.mtime = fs.statSync(this.file).mtimeMs;
+    return affected;
+  }
+
   async close(): Promise<void> {
     this.db?.close();
     this.db = undefined;

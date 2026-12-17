@@ -226,6 +226,22 @@ export class PostgresDriver implements Driver {
     return [...parts, ...alters, ...indexes, ...views].join("\n\n");
   }
 
+  async runBatch(statements: string[]): Promise<number> {
+    const client = await this.pool.connect();
+    let affected = 0;
+    try {
+      await client.query("BEGIN");
+      for (const s of statements) affected += (await client.query(s)).rowCount ?? 0;
+      await client.query("COMMIT");
+      return affected;
+    } catch (e) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     const t = Date.now();
     // Multi-statement text yields an array of results; show the last one.

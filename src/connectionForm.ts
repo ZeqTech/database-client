@@ -38,6 +38,7 @@ export function openConnectionForm(store: ConnectionStore, existing?: Connection
       type,
       group: String(m.group || "").trim() || undefined,
       color: m.color in CONNECTION_COLORS ? (m.color as ConnColor) : undefined,
+      readOnly: m.readOnly ? true : undefined,
     };
     if (type === "sqlite") cfg.file = String(m.file || "").trim();
     else {

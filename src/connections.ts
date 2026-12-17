@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { createDriver } from "./drivers";
+import { readOnlyDriver } from "./readonly";
 import { ConnectionConfig, Driver } from "./types";
 
 const KEY = "dbclient.connections";
@@ -94,7 +95,8 @@ export class Sessions {
         const cfg = this.store.get(id);
         if (!cfg) throw new Error("Connection no longer exists");
         const used = key === id ? cfg : { ...cfg, database };
-        return createDriver(used, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs());
+        const d = createDriver(used, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs());
+        return readOnlyDriver(d, () => !!this.store.get(id)?.readOnly);
       })();
       p.catch(() => this.drivers.delete(key));
       this.drivers.set(key, p);

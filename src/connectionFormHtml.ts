@@ -130,6 +130,9 @@ export function connectionFormHtml(c?: ConnectionConfig, groups: string[] = []):
     </div>
   </div>
 
+  <label class="switch"><input type="checkbox" id="readOnly"${c?.readOnly ? " checked" : ""}><span class="track"></span>
+    <span>Read only <i style="opacity:.6">(only queries that read are allowed; no editing, dropping or clearing)</i></span></label>
+
   <div id="server">
     <div class="grid">
       <label class="field"><span>Host</span><input type="text" id="host" value="${esc(c?.host ?? "localhost")}"><div class="err" data-for="host"></div></label>
@@ -250,7 +253,7 @@ export function connectionFormHtml(c?: ConnectionConfig, groups: string[] = []):
     return { type: kind, dbType: dbType(), name: $('name').value, host: $('host').value, port: $('port').value,
       user: $('user').value, password: $('password').value, database: $('database').value,
       sslMode: $('sslMode').value, sslCa: $('sslCa').value, sslCert: $('sslCert').value, sslKey: $('sslKey').value,
-      sslPassphrase: $('sslPassphrase').value, file: $('file').value, group: $('group').value, color };
+      sslPassphrase: $('sslPassphrase').value, readOnly: $('readOnly').checked, file: $('file').value, group: $('group').value, color };
   }
   let color = ${JSON.stringify(c?.color ?? "")};
   document.querySelectorAll('.sw').forEach((b) => b.addEventListener('click', () => {

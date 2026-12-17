@@ -103,6 +103,25 @@ export class MySqlDriver implements Driver {
     return parts.join("\n\n");
   }
 
+  async runBatch(statements: string[]): Promise<number> {
+    const conn = await this.pool.getConnection();
+    let affected = 0;
+    try {
+      await conn.beginTransaction();
+      for (const s of statements) {
+        const [res] = (await conn.query(s)) as [any, unknown];
+        affected += res?.affectedRows ?? 0;
+      }
+      await conn.commit();
+      return affected;
+    } catch (e) {
+      await conn.rollback().catch(() => {});
+      throw e;
+    } finally {
+      conn.release();
+    }
+  }
+
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     const t = Date.now();
     const [res, fields] = (await this.pool.query({ sql, rowsAsArray: true })) as [any, any];
