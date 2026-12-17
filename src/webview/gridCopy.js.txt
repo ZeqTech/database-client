@@ -1,0 +1,57 @@
+// ---- Selecting and copying rows or cells ----
+// Inlined into the grid webview script (shares `$`, `vscode`, `rows`, `columns`, `shown`, `view`).
+let selRows = new Set();
+let selCell = null; // { ri, ci }
+let lastRow = -1;
+
+function markRow(rn, tr, ri) {
+  if (selRows.has(ri)) tr.classList.add('sel');
+  rn.onclick = (e) => {
+    if (e.shiftKey && lastRow >= 0) {
+      const a = shown.indexOf(lastRow), b = shown.indexOf(ri);
+      shown.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => selRows.add(x));
+    } else if (e.ctrlKey || e.metaKey) {
+      if (selRows.has(ri)) selRows.delete(ri); else selRows.add(ri);
+    } else {
+      selRows = new Set(selRows.size === 1 && selRows.has(ri) ? [] : [ri]);
+    }
+    lastRow = ri; selCell = null;
+    view();
+  };
+}
+
+function markCell(td, ri, ci) {
+  if (selCell && selCell.ri === ri && selCell.ci === ci) td.classList.add('cellsel');
+  td.addEventListener('click', () => {
+    if (td.classList.contains('editing')) return;
+    selCell = { ri, ci }; selRows = new Set();
+    document.querySelectorAll('.cellsel').forEach((x) => x.classList.remove('cellsel'));
+    td.classList.add('cellsel');
+    syncCopyUi();
+  });
+}
+
+function copyRowsIdx() { return selRows.size ? shown.filter((i) => selRows.has(i)) : shown; }
+
+function syncCopyUi() {
+  const n = selRows.size;
+  $('copyTsv').textContent = n ? 'Copy ' + n + ' row' + (n === 1 ? '' : 's') : 'Copy rows';
+}
+
+function sendCopy(format) {
+  const idx = copyRowsIdx();
+  vscode.postMessage({ type: 'copy', format, columns, rows: idx.map((i) => rows[i]) });
+}
+
+$('copyTsv').onclick = () => sendCopy('tsv');
+$('copyInsert').onclick = () => sendCopy('insert');
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'c') return;
+  if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (String(window.getSelection())) return;
+  if (selCell && !selRows.size) {
+    const v = rows[selCell.ri][selCell.ci];
+    vscode.postMessage({ type: 'copy', format: 'text', text: v === null ? '' : String(v) });
+  } else sendCopy('tsv');
+  e.preventDefault();
+});

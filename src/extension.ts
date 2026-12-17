@@ -5,6 +5,7 @@ import { showDiagram } from "./diagram";
 import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
+import { toInserts, toTsv } from "./export";
 import { buildStatements, countChanges, parseChanges } from "./stage";
 import { buildCreateTable, isIntegerType, NewColumn, TYPE_CHOICES } from "./tableDesign";
 import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
@@ -94,6 +95,24 @@ export function activate(ctx: vscode.ExtensionContext): void {
       sqlite: "SELECT name, type FROM sqlite_master ORDER BY name;",
     }[c.type];
     return `${head}${probe}\n`;
+  };
+
+  /** Handles the grid's Copy buttons: tab-separated text, a single cell, or INSERT statements. */
+  const copyFromGrid = async (m: { type: string; format?: string; text?: string; columns?: string[]; rows?: unknown[][] }, c: ConnectionConfig, table: string | undefined) => {
+    if (m.type !== "copy") return;
+    const cols = m.columns ?? [];
+    const rows = m.rows ?? [];
+    let text = m.text ?? "";
+    if (m.format === "tsv") text = toTsv(cols, rows);
+    else if (m.format === "insert") {
+      const d = await sessions.get(c.id, c.database);
+      text = toInserts(c.type, table ?? d.quote("table_name"), (x) => d.quote(x), cols, rows);
+    }
+    await vscode.env.clipboard.writeText(text);
+    vscode.window.setStatusBarMessage(
+      m.format === "text" ? "Copied cell" : `Copied ${rows.length} row${rows.length === 1 ? "" : "s"}`,
+      2500
+    );
   };
 
   /** Modal yes/no for an action that destroys data. */
@@ -243,7 +262,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const key = `results:${c.id}`;
     // Only result sets get a panel; an already-open one is kept up to date.
     const panel = (create: boolean) =>
-      create || GridPanel.has(key) ? GridPanel.show(key, `Results — ${c.name}`, () => {}) : undefined;
+      create || GridPanel.has(key) ? GridPanel.show(key, `Results — ${c.name}`, (m) => void copyFromGrid(m, c, undefined)) : undefined;
     setRun(`$(sync~spin) Running on ${c.name}…`, { tooltip: sql.trim().slice(0, 300) });
     try {
       const d = await sessions.get(c.id, c.database);
@@ -382,6 +401,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       `table:${n.cfg.id}:${n.cfg.database ?? ""}:${label}`,
       label,
       async (m) => {
+        if (m.type === "copy") return void copyFromGrid(m, n.cfg, qn);
         if (m.type === "staged") {
           staged = { count: m.count ?? 0, changes: m.changes, state: m.state };
           return;

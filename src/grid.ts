@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import gridCopyJs from "./webview/gridCopy.js.txt";
 import gridEditJs from "./webview/gridEdit.js.txt";
 import sqlEditorJs from "./webview/sqlEditor.js.txt";
 
@@ -26,6 +27,10 @@ export interface GridMessage {
   start?: number;
   end?: number;
   count?: number;
+  format?: string;
+  text?: string;
+  columns?: string[];
+  rows?: unknown[][];
   changes?: unknown;
   state?: unknown;
 }
@@ -148,6 +153,9 @@ export function gridHtml(): string {
   td.editing { padding:0; }
   .cell-in { width:calc(100% - 44px); min-width:80px; box-sizing:border-box; padding:2px 6px; }
   .nullbtn { padding:1px 4px; font-size:10px; margin-left:2px; }
+  tr.sel td { background:var(--vscode-list-activeSelectionBackground) !important; color:var(--vscode-list-activeSelectionForeground); }
+  td.cellsel { outline:1px solid var(--vscode-focusBorder); outline-offset:-1px; }
+  .rn { cursor:pointer; }
   td.num { text-align:right; }
   td.null { opacity:.45; font-style:italic; }
   tbody tr:nth-child(even) { background:var(--vscode-list-hoverBackground); }
@@ -189,6 +197,8 @@ export function gridHtml(): string {
       <button id="discard" disabled>Discard</button>
     </span>
     <span id="editNote" class="hint"></span>
+    <button id="copyTsv" title="Copy the selected rows (click a row number; Ctrl or Shift to select several), or all shown rows, as tab-separated text">Copy rows</button>
+    <button id="copyInsert" title="Copy the selected or shown rows as INSERT statements">Copy INSERTs</button>
     <input id="filter" placeholder="Filter rows…">
     <button id="refresh" hidden>↻</button>
     <button id="export">Export CSV</button>
@@ -242,11 +252,13 @@ export function gridHtml(): string {
     idx.forEach((ri, n) => {
       const tr = body.insertRow();
       const rn = tr.insertCell(); rn.className = 'rn'; rn.textContent = n + 1;
+      markRow(rn, tr, ri);
       decorateRow(tr, ri);
       rows[ri].forEach((v, ci) => {
         const td = tr.insertCell();
         paintCell(td, v);
         decorateCell(td, ri, ci);
+        markCell(td, ri, ci);
       });
     });
     renderNewRows(body);
@@ -273,7 +285,7 @@ export function gridHtml(): string {
       $('out').appendChild(d);
       return;
     }
-    columns = m.columns || []; rows = m.rows || []; sortCol = -1;
+    columns = m.columns || []; rows = m.rows || []; sortCol = -1; selRows = new Set(); selCell = null; syncCopyUi();
     $('info').textContent = m.info || '';
     $('pager').hidden = !m.paging;
     $('refresh').hidden = !m.paging;
@@ -304,6 +316,7 @@ export function gridHtml(): string {
     vscode.postMessage({ type: 'export', ext: 'json', content: JSON.stringify(objs, null, 2) + '\\n' });
   };
 ${gridEditJs}
+${gridCopyJs}
 ${sqlEditorJs}
   vscode.postMessage({ type: 'ready' });
 </script></body></html>`;
