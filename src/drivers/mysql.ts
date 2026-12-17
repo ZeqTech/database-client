@@ -1,5 +1,5 @@
 import * as mysql from "mysql2/promise";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, TableStats } from "../types";
+import { ColumnInfo, ConnectionConfig, ConstraintInfo, DbObject, IndexInfo, Diagram, Driver, QueryResult, TableStats } from "../types";
 import { buildSslOptions } from "../ssl";
 import { cell, groupRelations } from "../util";
 
@@ -69,6 +69,38 @@ export class MySqlDriver implements Driver {
       nullable: r.nullable === "YES",
       primaryKey: r.ckey === "PRI",
     }));
+  }
+
+  async listIndexes(table: string, schema?: string): Promise<IndexInfo[]> {
+    const [rows] = await this.pool.query<any[]>(
+      `select index_name as name, non_unique as nu, group_concat(column_name order by seq_in_index) as cols
+       from information_schema.statistics where table_schema = ? and table_name = ?
+       group by index_name, non_unique order by index_name = 'PRIMARY' desc, index_name`,
+      [schema, table]
+    );
+    return rows.map((r) => ({ name: r.name, columns: String(r.cols ?? "").split(",").filter(Boolean), unique: Number(r.nu) === 0, primary: r.name === "PRIMARY" }));
+  }
+
+  async listConstraints(table: string, schema?: string): Promise<ConstraintInfo[]> {
+    const [types] = await this.pool.query<any[]>(
+      "select constraint_name as name, constraint_type as type from information_schema.table_constraints where table_schema = ? and table_name = ? order by field(constraint_type, 'PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY', 'CHECK'), constraint_name",
+      [schema, table]
+    );
+    const [keys] = await this.pool.query<any[]>(
+      `select constraint_name as name, group_concat(column_name order by ordinal_position) as cols,
+              referenced_table_name as rt, group_concat(referenced_column_name order by ordinal_position) as rc
+       from information_schema.key_column_usage where table_schema = ? and table_name = ?
+       group by constraint_name, referenced_table_name`,
+      [schema, table]
+    );
+    const byName = new Map(keys.map((k) => [k.name, k]));
+    const kind = (t: string): ConstraintInfo["kind"] => (t === "PRIMARY KEY" ? "primary key" : t === "UNIQUE" ? "unique" : t === "FOREIGN KEY" ? "foreign key" : t === "CHECK" ? "check" : "other");
+    return types.map((t) => {
+      const k = byName.get(t.name);
+      const cols = k ? `(${String(k.cols).split(",").join(", ")})` : "";
+      const definition = k?.rt ? `${cols} REFERENCES ${k.rt} (${String(k.rc).split(",").join(", ")})` : cols;
+      return { name: t.name, kind: kind(t.type), definition };
+    });
   }
 
   async getDiagram(schema?: string): Promise<Diagram> {

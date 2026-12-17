@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { ConnectionStore, describeConnectError, Sessions } from "./connections";
 import { SavedQueries, SavedQuery } from "./saved";
 import { formatBytes } from "./util";
-import { CONNECTION_COLORS, ColumnInfo, ConnectionConfig, DbObject, Driver } from "./types";
+import { CONNECTION_COLORS, ColumnInfo, ConnectionConfig, ConstraintInfo, DbObject, Driver, IndexInfo } from "./types";
 
 export type DbNode =
   | { kind: "group"; name: string }
@@ -13,6 +13,10 @@ export type DbNode =
   | { kind: "schema"; cfg: ConnectionConfig; schema: string }
   | { kind: "object"; cfg: ConnectionConfig; schema?: string; obj: DbObject }
   | { kind: "column"; cfg: ConnectionConfig; schema?: string; table: string; col: ColumnInfo }
+  | { kind: "indexes"; cfg: ConnectionConfig; schema?: string; table: string }
+  | { kind: "index"; cfg: ConnectionConfig; info: IndexInfo }
+  | { kind: "constraints"; cfg: ConnectionConfig; schema?: string; table: string }
+  | { kind: "constraint"; cfg: ConnectionConfig; info: ConstraintInfo }
   | { kind: "error"; cfg: ConnectionConfig; message: string };
 
 const TYPE_LABEL = { postgres: "PostgreSQL", mysql: "MySQL", sqlite: "SQLite" } as const;
@@ -183,6 +187,30 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         item.contextValue = "column";
         return item;
       }
+      case "indexes":
+      case "constraints": {
+        const isIndexes = n.kind === "indexes";
+        const item = new vscode.TreeItem(isIndexes ? "Indexes" : "Constraints", vscode.TreeItemCollapsibleState.Collapsed);
+        item.iconPath = new vscode.ThemeIcon(isIndexes ? "list-tree" : "lock");
+        item.contextValue = n.kind;
+        return item;
+      }
+      case "index": {
+        const item = new vscode.TreeItem(n.info.name, vscode.TreeItemCollapsibleState.None);
+        item.description = `${n.info.columns.join(", ")}${n.info.primary ? " · primary" : n.info.unique ? " · unique" : ""}`;
+        item.iconPath = new vscode.ThemeIcon(n.info.primary ? "key" : "symbol-key");
+        item.tooltip = n.info.definition ?? `${n.info.name} (${n.info.columns.join(", ")})`;
+        item.contextValue = "index";
+        return item;
+      }
+      case "constraint": {
+        const item = new vscode.TreeItem(n.info.name, vscode.TreeItemCollapsibleState.None);
+        item.description = `${n.info.kind}${n.info.definition ? ` · ${n.info.definition}` : ""}`;
+        item.iconPath = new vscode.ThemeIcon(n.info.kind === "foreign key" ? "references" : n.info.kind === "primary key" ? "key" : "shield");
+        item.tooltip = `${n.info.name}\n${n.info.kind} ${n.info.definition}`.trim();
+        item.contextValue = "constraint";
+        return item;
+      }
       case "error": {
         const item = new vscode.TreeItem(n.message, vscode.TreeItemCollapsibleState.None);
         item.iconPath = new vscode.ThemeIcon("error", new vscode.ThemeColor("errorForeground"));
@@ -257,7 +285,21 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         case "object": {
           const d = await this.sessions.get(n.cfg.id, n.cfg.database);
           const cols = await d.listColumns(n.obj.name, n.schema);
-          return cols.map((col) => ({ kind: "column", cfg: n.cfg, schema: n.schema, table: n.obj.name, col }));
+          const columns = cols.map((col): DbNode => ({ kind: "column", cfg: n.cfg, schema: n.schema, table: n.obj.name, col }));
+          if (n.obj.kind !== "table") return columns;
+          return [
+            ...columns,
+            { kind: "indexes", cfg: n.cfg, schema: n.schema, table: n.obj.name },
+            { kind: "constraints", cfg: n.cfg, schema: n.schema, table: n.obj.name },
+          ];
+        }
+        case "indexes": {
+          const d = await this.sessions.get(n.cfg.id, n.cfg.database);
+          return (await d.listIndexes(n.table, n.schema)).map((info): DbNode => ({ kind: "index", cfg: n.cfg, info }));
+        }
+        case "constraints": {
+          const d = await this.sessions.get(n.cfg.id, n.cfg.database);
+          return (await d.listConstraints(n.table, n.schema)).map((info): DbNode => ({ kind: "constraint", cfg: n.cfg, info }));
         }
         default:
           return [];

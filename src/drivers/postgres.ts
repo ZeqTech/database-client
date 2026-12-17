@@ -1,5 +1,5 @@
 import { Client, Pool, PoolClient, PoolConfig } from "pg";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, TableStats } from "../types";
+import { ColumnInfo, ConnectionConfig, ConstraintInfo, DbObject, IndexInfo, Diagram, Driver, QueryResult, TableStats } from "../types";
 import { buildSslOptions } from "../ssl";
 import { cell, groupRelations } from "../util";
 
@@ -97,6 +97,37 @@ export class PostgresDriver implements Driver {
       nullable: x.is_nullable === "YES",
       primaryKey: x.pk === true,
     }));
+  }
+
+  async listIndexes(table: string, schema = "public"): Promise<IndexInfo[]> {
+    const r = await this.pool.query(
+      `select i.relname as name, ix.indisunique as uniq, ix.indisprimary as pk,
+              array(select a.attname::text from unnest(ix.indkey) with ordinality k(attnum, ord)
+                    join pg_attribute a on a.attrelid = ix.indrelid and a.attnum = k.attnum order by k.ord) as cols,
+              pg_get_indexdef(ix.indexrelid) as def
+       from pg_index ix
+       join pg_class i on i.oid = ix.indexrelid
+       join pg_class t on t.oid = ix.indrelid
+       join pg_namespace n on n.oid = t.relnamespace
+       where n.nspname = $1 and t.relname = $2
+       order by ix.indisprimary desc, i.relname`,
+      [schema, table]
+    );
+    return r.rows.map((x) => ({ name: x.name, columns: x.cols ?? [], unique: x.uniq, primary: x.pk, definition: x.def }));
+  }
+
+  async listConstraints(table: string, schema = "public"): Promise<ConstraintInfo[]> {
+    const kinds: Record<string, ConstraintInfo["kind"]> = { p: "primary key", u: "unique", f: "foreign key", c: "check" };
+    const r = await this.pool.query(
+      `select c.conname as name, c.contype::text as type, pg_get_constraintdef(c.oid) as def
+       from pg_constraint c
+       join pg_class t on t.oid = c.conrelid
+       join pg_namespace n on n.oid = t.relnamespace
+       where n.nspname = $1 and t.relname = $2
+       order by case c.contype when 'p' then 0 when 'u' then 1 when 'f' then 2 else 3 end, c.conname`,
+      [schema, table]
+    );
+    return r.rows.map((x) => ({ name: x.name, kind: kinds[x.type] ?? "other", definition: x.def }));
   }
 
   async getDiagram(schema = "public"): Promise<Diagram> {

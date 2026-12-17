@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import initSqlJs, { Database, SqlJsStatic } from "sql.js";
-import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, Relation, TableStats } from "../types";
+import { ColumnInfo, ConnectionConfig, ConstraintInfo, DbObject, IndexInfo, Diagram, Driver, QueryResult, Relation, TableStats } from "../types";
 import { cell } from "../util";
 
 let sqlJs: Promise<SqlJsStatic> | undefined;
@@ -78,6 +78,38 @@ export class SqliteDriver implements Driver {
       nullable: !x.notnull,
       primaryKey: Number(x.pk) > 0,
     }));
+  }
+
+  async listIndexes(table: string): Promise<IndexInfo[]> {
+    const list = await this.rows(`pragma index_list(${this.quote(table)})`);
+    const out: IndexInfo[] = [];
+    for (const i of list) {
+      const cols = await this.rows(`pragma index_info(${this.quote(String(i.name))})`);
+      out.push({ name: String(i.name), columns: cols.map((c) => String(c.name)), unique: Number(i.unique) === 1, primary: i.origin === "pk" });
+    }
+    return out;
+  }
+
+  async listConstraints(table: string): Promise<ConstraintInfo[]> {
+    const out: ConstraintInfo[] = [];
+    const cols = await this.listColumns(table);
+    const pk = cols.filter((c) => c.primaryKey).map((c) => c.name);
+    if (pk.length) out.push({ name: "PRIMARY KEY", kind: "primary key", definition: `(${pk.join(", ")})` });
+    for (const i of await this.listIndexes(table)) {
+      if (i.unique && !i.primary) out.push({ name: i.name, kind: "unique", definition: `(${i.columns.join(", ")})` });
+    }
+    const fks = await this.rows(`pragma foreign_key_list(${this.quote(table)})`);
+    const byId = new Map<number, { table: string; from: string[]; to: string[] }>();
+    for (const f of fks) {
+      const g = byId.get(Number(f.id)) ?? { table: String(f.table), from: [], to: [] };
+      g.from.push(String(f.from));
+      if (f.to) g.to.push(String(f.to));
+      byId.set(Number(f.id), g);
+    }
+    for (const [id, g] of byId) {
+      out.push({ name: `fk_${table}_${id}`, kind: "foreign key", definition: `(${g.from.join(", ")}) REFERENCES ${g.table}${g.to.length ? ` (${g.to.join(", ")})` : ""}` });
+    }
+    return out;
   }
 
   async getDiagram(): Promise<Diagram> {

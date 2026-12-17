@@ -85,6 +85,21 @@ export interface Diagram {
   relations: Relation[];
 }
 
+export interface IndexInfo {
+  name: string;
+  columns: string[];
+  unique: boolean;
+  primary: boolean;
+  /** Full definition when the server provides one. */
+  definition?: string;
+}
+
+export interface ConstraintInfo {
+  name: string;
+  kind: "primary key" | "unique" | "foreign key" | "check" | "other";
+  definition: string;
+}
+
 export interface TableStats {
   rows?: number;
   /** True when `rows` is the server's estimate rather than an exact count. */
@@ -103,6 +118,8 @@ export interface Driver {
   listSchemas(): Promise<string[]>;
   listObjects(schema?: string): Promise<DbObject[]>;
   listColumns(table: string, schema?: string): Promise<ColumnInfo[]>;
+  listIndexes(table: string, schema?: string): Promise<IndexInfo[]>;
+  listConstraints(table: string, schema?: string): Promise<ConstraintInfo[]>;
   /** All tables/views of a schema with columns, plus foreign keys between them. */
   getDiagram(schema?: string): Promise<Diagram>;
   /** CREATE statements for one table/view, or for everything in a schema (the whole database for SQLite). */
