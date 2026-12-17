@@ -2,6 +2,12 @@
 
 Generated from commit history by `scripts/changelog.js`.
 
+## [1.2.0] - 2026-12-17
+
+### Added
+- Creating a database from the connection menu (ea743c8)
+- Creating a schema from the database menu and dropping a schema from the schema menu (ef7c7b4)
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
