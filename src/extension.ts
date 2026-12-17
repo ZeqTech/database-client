@@ -1,6 +1,7 @@
 import * as crypto from "crypto";
 import * as vscode from "vscode";
 import { openConnectionForm } from "./connectionForm";
+import { exportConnections, parseConnections, sameTarget } from "./connectionIo";
 import { showDiagram } from "./diagram";
 import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
@@ -555,6 +556,36 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (ok) await store.saveMany(store.list().filter((c) => c.group === n.name).map((c) => ({ ...c, group: undefined })));
     }),
     vscode.commands.registerCommand("dbclient.addConnection", () => openConnectionForm(store)),
+    vscode.commands.registerCommand("dbclient.exportConnections", async () => {
+      const list = store.list();
+      if (!list.length) return void vscode.window.showInformationMessage("There are no connections to export.");
+      const uri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file("database-connections.json"),
+        filters: { JSON: ["json"] },
+        title: "Export connections",
+      });
+      if (!uri) return;
+      await vscode.workspace.fs.writeFile(uri, Buffer.from(exportConnections(list), "utf8"));
+      vscode.window.showInformationMessage(`Exported ${list.length} connection${list.length === 1 ? "" : "s"}. Passwords are not included.`);
+    }),
+    vscode.commands.registerCommand("dbclient.importConnections", async () => {
+      const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { JSON: ["json"] }, title: "Import connections" });
+      if (!picked?.[0]) return;
+      try {
+        const bytes = await vscode.workspace.fs.readFile(picked[0]);
+        if (bytes.length > 5_000_000) throw new Error("The file is too large to be a connection export");
+        const incoming = parseConnections(Buffer.from(bytes).toString("utf8"));
+        const existing = store.list();
+        const fresh = incoming.filter((c) => !existing.some((e) => sameTarget(e, c)));
+        for (const c of fresh) await store.save(c, "", "");
+        const skipped = incoming.length - fresh.length;
+        vscode.window.showInformationMessage(
+          `Imported ${fresh.length} connection${fresh.length === 1 ? "" : "s"}${skipped ? ` (${skipped} already existed)` : ""}. Enter the passwords by editing each connection.`
+        );
+      } catch (e) {
+        vscode.window.showErrorMessage(`Import failed: ${errText(e)}`);
+      }
+    }),
     vscode.commands.registerCommand("dbclient.editConnection", async (n?: DbNode) => {
       const c = await connFrom(n);
       if (c) openConnectionForm(store, c);

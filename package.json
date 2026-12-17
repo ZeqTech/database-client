@@ -204,6 +204,16 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.exportConnections",
+        "title": "Export Connections…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.importConnections",
+        "title": "Import Connections…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.explain",
         "title": "Explain Query Plan",
         "category": "Database",
@@ -312,6 +322,16 @@
           "command": "dbclient.addConnection",
           "when": "view == dbclient.connections",
           "group": "navigation@1"
+        },
+        {
+          "command": "dbclient.exportConnections",
+          "when": "view == dbclient.connections",
+          "group": "9_io@1"
+        },
+        {
+          "command": "dbclient.importConnections",
+          "when": "view == dbclient.connections",
+          "group": "9_io@2"
         },
         {
           "command": "dbclient.refresh",
