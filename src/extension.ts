@@ -95,6 +95,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
     return `${head}${probe}\n`;
   };
 
+  /** Modal yes/no for an action that destroys data. */
+  const confirmDanger = async (message: string, detail: string, action: string) =>
+    (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action;
+
+  /** Runs statements in one transaction on the node's database; read-only connections refuse. */
+  const runChanges = async (c: ConnectionConfig, statements: string[]) =>
+    (await sessions.get(c.id, c.database)).runBatch(statements);
+
   const qualified = async (n: Extract<DbNode, { kind: "object" }>) => {
     const d = await sessions.get(n.cfg.id, n.cfg.database);
     return n.schema ? `${d.quote(n.schema)}.${d.quote(n.obj.name)}` : d.quote(n.obj.name);
@@ -538,6 +546,39 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.checkForUpdates", () => checkForUpdates(ctx)),
     vscode.commands.registerCommand("dbclient.reinstall", () => reinstall(ctx)),
+    vscode.commands.registerCommand("dbclient.dropTable", async (n?: DbNode) => {
+      if (n?.kind !== "object") return;
+      const what = n.obj.kind === "view" ? "view" : "table";
+      const ok = await confirmDanger(
+        `Drop ${what} "${n.obj.name}"?`,
+        `This permanently deletes the ${what}${what === "table" ? " and all of its data" : ""}. It cannot be undone.`,
+        "Drop"
+      );
+      if (!ok) return;
+      try {
+        await runChanges(n.cfg, [`DROP ${what.toUpperCase()} ${await qualified(n)}`]);
+        vscode.window.showInformationMessage(`Dropped ${what} ${n.obj.name}.`);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
+    vscode.commands.registerCommand("dbclient.clearTable", async (n?: DbNode) => {
+      if (n?.kind !== "object" || n.obj.kind !== "table") return;
+      const ok = await confirmDanger(
+        `Remove all rows from "${n.obj.name}"?`,
+        "Every row is removed and the table itself is kept. It cannot be undone.",
+        "Clear Table"
+      );
+      if (!ok) return;
+      try {
+        const qn = await qualified(n);
+        await runChanges(n.cfg, [n.cfg.type === "sqlite" ? `DELETE FROM ${qn}` : `TRUNCATE TABLE ${qn}`]);
+        vscode.window.showInformationMessage(`Cleared table ${n.obj.name}.`);
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.copyName", async (n?: DbNode) => {
       if (!n) return;
       const name =

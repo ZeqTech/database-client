@@ -204,6 +204,16 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.dropTable",
+        "title": "Drop…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.clearTable",
+        "title": "Clear All Rows…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.checkForUpdates",
         "title": "Check for Updates",
         "category": "Database"
@@ -292,6 +302,16 @@
           "command": "dbclient.copyName",
           "when": "viewItem =~ /^(table|view|column|schema)$/",
           "group": "query@2"
+        },
+        {
+          "command": "dbclient.clearTable",
+          "when": "viewItem == table",
+          "group": "danger@1"
+        },
+        {
+          "command": "dbclient.dropTable",
+          "when": "viewItem =~ /^(table|view)$/",
+          "group": "danger@2"
         },
         {
           "command": "dbclient.refresh",
