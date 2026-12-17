@@ -1,5 +1,11 @@
 import type { Relation } from "./types";
 
+/** Wraps a statement so the server returns its query plan instead of running it. */
+export function explainSql(type: "postgres" | "mysql" | "sqlite", sql: string): string {
+  const body = sql.trim().replace(/;+\s*$/, "").replace(/^explain\s+(query\s+plan\s+)?/i, "");
+  return type === "sqlite" ? `EXPLAIN QUERY PLAN ${body}` : `EXPLAIN ${body}`;
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["kB", "MB", "GB", "TB"];

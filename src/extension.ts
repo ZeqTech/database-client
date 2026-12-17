@@ -12,7 +12,7 @@ import { buildStatements, countChanges, parseChanges } from "./stage";
 import { buildCreateTable, isIntegerType, NewColumn, TYPE_CHOICES } from "./tableDesign";
 import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
 import { checkForUpdates, reinstall } from "./updater";
-import { statementAt } from "./util";
+import { explainSql, statementAt } from "./util";
 
 /** "zeqs-query" is ours alone, so other SQL extensions' Ctrl+Enter bindings do not fire in editors we open. */
 const QUERY_LANGS = new Set(["sql", "zeqs-query"]);
@@ -294,7 +294,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }
   };
 
-  const run = async (all: boolean) => {
+  const run = async (all: boolean, explain = false) => {
     const ed = vscode.window.activeTextEditor;
     if (!ed) return;
     const key = ed.document.uri.toString();
@@ -315,7 +315,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       vscode.window.showWarningMessage("Nothing to run.");
       return;
     }
-    await runSql(c, sql);
+    await runSql(c, explain ? explainSql(c.type, sql) : sql);
   };
 
   const openTable = async (n: Extract<DbNode, { kind: "object" }>, restore?: { state: unknown; page: number }) => {
@@ -685,6 +685,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.runQuery", () => run(false)),
     vscode.commands.registerCommand("dbclient.runAll", () => run(true)),
+    vscode.commands.registerCommand("dbclient.explain", () => run(false, true)),
     vscode.commands.registerCommand("dbclient.selectConnection", async () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed) return;

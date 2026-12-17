@@ -204,6 +204,12 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.explain",
+        "title": "Explain Query Plan",
+        "category": "Database",
+        "icon": "$(graph)"
+      },
+      {
         "command": "dbclient.filterConnections",
         "title": "Filter Connections…",
         "category": "Database",
@@ -470,7 +476,19 @@
           "group": "conn@4"
         }
       ],
+      "editor/context": [
+        {
+          "command": "dbclient.explain",
+          "when": "editorLangId =~ /^(sql|zeqs-query)$/",
+          "group": "navigation@10"
+        }
+      ],
       "editor/title": [
+        {
+          "command": "dbclient.explain",
+          "when": "editorLangId =~ /^(sql|zeqs-query)$/",
+          "group": "navigation@1.5"
+        },
         {
           "command": "dbclient.saveQuery",
           "when": "editorLangId =~ /^(sql|zeqs-query)$/",
