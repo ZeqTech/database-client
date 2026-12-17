@@ -104,6 +104,17 @@ export class Sessions {
     return p;
   }
 
+  /** Closes the session on one database of a connection (every session of it when it is the saved database). */
+  async closeDatabase(id: string, database: string): Promise<void> {
+    if (database === this.store.get(id)?.database) return this.disconnect(id, { collapse: true });
+    const key = `${id}\0${database}`;
+    const p = this.drivers.get(key);
+    this.drivers.delete(key);
+    if (!p) return;
+    const closed = p.then((d) => d.close()).catch(() => {});
+    await Promise.race([closed, new Promise<void>((r) => setTimeout(r, CLOSE_TIMEOUT_MS))]);
+  }
+
   markConnected(id: string): void {
     if (this.connected.has(id)) return;
     this.connected.add(id);

@@ -204,6 +204,21 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.dropAllTables",
+        "title": "Drop All Tables…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.clearAllTables",
+        "title": "Clear All Tables…",
+        "category": "Database"
+      },
+      {
+        "command": "dbclient.dropDatabase",
+        "title": "Delete Database…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.dropTable",
         "title": "Drop…",
         "category": "Database"
@@ -302,6 +317,21 @@
           "command": "dbclient.copyName",
           "when": "viewItem =~ /^(table|view|column|schema)$/",
           "group": "query@2"
+        },
+        {
+          "command": "dbclient.clearAllTables",
+          "when": "viewItem == database",
+          "group": "danger@1"
+        },
+        {
+          "command": "dbclient.dropAllTables",
+          "when": "viewItem == database",
+          "group": "danger@2"
+        },
+        {
+          "command": "dbclient.dropDatabase",
+          "when": "viewItem == database",
+          "group": "danger@3"
         },
         {
           "command": "dbclient.clearTable",

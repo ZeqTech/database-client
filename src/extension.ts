@@ -103,6 +103,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const runChanges = async (c: ConnectionConfig, statements: string[]) =>
     (await sessions.get(c.id, c.database)).runBatch(statements);
 
+  /** Quoted `schema.table` names of every table in a database node. */
+  const tablesOf = async (n: Extract<DbNode, { kind: "database" }>): Promise<string[]> => {
+    const d = await sessions.get(n.cfg.id, n.database);
+    const out: string[] = [];
+    for (const s of await d.listSchemas()) {
+      for (const o of await d.listObjects(s)) if (o.kind === "table") out.push(`${d.quote(s)}.${d.quote(o.name)}`);
+    }
+    return out;
+  };
+
   const qualified = async (n: Extract<DbNode, { kind: "object" }>) => {
     const d = await sessions.get(n.cfg.id, n.cfg.database);
     return n.schema ? `${d.quote(n.schema)}.${d.quote(n.obj.name)}` : d.quote(n.obj.name);
@@ -546,6 +556,72 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.checkForUpdates", () => checkForUpdates(ctx)),
     vscode.commands.registerCommand("dbclient.reinstall", () => reinstall(ctx)),
+    vscode.commands.registerCommand("dbclient.clearAllTables", async (n?: DbNode) => {
+      if (n?.kind !== "database") return;
+      try {
+        const tables = await tablesOf(n);
+        if (!tables.length) return void vscode.window.showInformationMessage(`${n.database} has no tables.`);
+        const ok = await confirmDanger(
+          `Remove all rows from ${tables.length} table${tables.length === 1 ? "" : "s"} in "${n.database}"?`,
+          "Every table in every schema is emptied, identity counters restart, and tables that reference them are emptied too. It cannot be undone.",
+          "Clear All Tables"
+        );
+        if (!ok) return;
+        await runChanges(n.cfg, [`TRUNCATE TABLE ${tables.join(", ")} RESTART IDENTITY CASCADE`]);
+        vscode.window.showInformationMessage(`Cleared ${tables.length} table${tables.length === 1 ? "" : "s"} in ${n.database}.`);
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
+    vscode.commands.registerCommand("dbclient.dropAllTables", async (n?: DbNode) => {
+      if (n?.kind !== "database") return;
+      try {
+        const tables = await tablesOf(n);
+        if (!tables.length) return void vscode.window.showInformationMessage(`${n.database} has no tables.`);
+        const ok = await confirmDanger(
+          `Drop ${tables.length} table${tables.length === 1 ? "" : "s"} in "${n.database}"?`,
+          "Every table in every schema is dropped with its data, along with anything that depends on it. It cannot be undone.",
+          "Drop All Tables"
+        );
+        if (!ok) return;
+        await runChanges(n.cfg, tables.map((t) => `DROP TABLE IF EXISTS ${t} CASCADE`));
+        vscode.window.showInformationMessage(`Dropped ${tables.length} table${tables.length === 1 ? "" : "s"} in ${n.database}.`);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
+    vscode.commands.registerCommand("dbclient.dropDatabase", async (n?: DbNode) => {
+      if (n?.kind !== "database") return;
+      const typed = await vscode.window.showInputBox({
+        title: `Delete database "${n.database}"`,
+        prompt: `This permanently deletes the database and everything in it, and disconnects anyone using it. Type "${n.database}" to confirm.`,
+        validateInput: (v) => (v === n.database ? undefined : `Type ${n.database} exactly`),
+      });
+      if (typed !== n.database) return;
+      // A database cannot be dropped while connected to it, so go through a maintenance database.
+      const maintenance = n.database === "postgres" ? "template1" : "postgres";
+      try {
+        await sessions.closeDatabase(n.cfg.id, n.database);
+        const d = await sessions.get(n.cfg.id, maintenance);
+        const target = d.quote(n.database);
+        try {
+          await d.query(`DROP DATABASE ${target} WITH (FORCE)`, 1);
+        } catch (e) {
+          // WITH (FORCE) needs PostgreSQL 13; older servers get a plain drop.
+          if (!/syntax/i.test(errText(e))) throw e;
+          await d.query(`DROP DATABASE ${target}`, 1);
+        }
+        vscode.window.showInformationMessage(`Deleted database ${n.database}.`);
+        if (n.database === n.cfg.database) {
+          vscode.window.showWarningMessage(`"${n.cfg.name}" is set to connect to ${n.database}. Edit the connection and pick another database.`);
+        }
+        await sessions.closeDatabase(n.cfg.id, maintenance);
+        tree.refresh();
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.dropTable", async (n?: DbNode) => {
       if (n?.kind !== "object") return;
       const what = n.obj.kind === "view" ? "view" : "table";
