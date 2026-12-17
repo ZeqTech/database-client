@@ -204,6 +204,17 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.pickHistory",
+        "title": "Pick Query from History…",
+        "category": "Database",
+        "icon": "$(history)"
+      },
+      {
+        "command": "dbclient.clearHistory",
+        "title": "Clear Query History…",
+        "category": "Database"
+      },
+      {
         "command": "dbclient.createTable",
         "title": "New Table…",
         "category": "Database",
@@ -401,6 +412,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "dbclient.pickHistory",
+          "when": "editorLangId =~ /^(sql|zeqs-query)$/",
+          "group": "navigation@2"
+        },
         {
           "command": "dbclient.runQuery",
           "when": "editorLangId =~ /^(sql|zeqs-query)$/",

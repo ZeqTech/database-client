@@ -6,6 +6,7 @@ import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
 import { toInserts, toTsv } from "./export";
+import { ago, QueryHistory } from "./history";
 import { buildStatements, countChanges, parseChanges } from "./stage";
 import { buildCreateTable, isIntegerType, NewColumn, TYPE_CHOICES } from "./tableDesign";
 import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
@@ -35,6 +36,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   warnLegacySsl(ctx, store);
   const sessions = new Sessions(store);
   const tree = new DbTreeProvider(store, sessions);
+  const history = new QueryHistory(ctx);
   /** SQL editor URI -> connection id. */
   const bound = new Map<string, { id: string; database?: string }>();
 
@@ -279,9 +281,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
         tooltip: `Query succeeded on ${c.name}`,
         clearAfterMs: 10000,
       });
+      void history.add(c.id, sql, true);
       if (/^\s*(create|drop|alter|rename)\b/i.test(sql)) tree.refresh();
     } catch (e) {
       const msg = errText(e);
+      void history.add(c.id, sql, false);
       panel(false)?.post({ type: "data", error: msg });
       setRun(`$(error) ${c.name}: query failed`, { tooltip: msg, error: true });
       vscode.window.showErrorMessage(`${c.name}: ${msg}`);
@@ -381,6 +385,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         const info = r.columns.length
           ? `Query · ${r.rows.length.toLocaleString()} row${r.rows.length === 1 ? "" : "s"}${r.truncated ? " (truncated)" : ""} · ${r.elapsedMs} ms`
           : `Statement OK · ${r.affected ?? 0} row(s) affected · ${r.elapsedMs} ms`;
+        void history.add(n.cfg.id, sql, true);
         grid.post({ type: "data", columns: r.columns, rows: r.rows, info, paging: null, editor: true });
         if (/^\s*(create|drop|alter|rename)\b/i.test(sql)) tree.refresh();
       } catch (e) {
@@ -541,6 +546,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const ok = await vscode.window.showWarningMessage(`Delete connection "${c.name}"?`, { modal: true }, "Delete");
       if (ok) {
         await sessions.disconnect(c.id);
+        await history.clear(c.id);
         await store.remove(c.id);
       }
     }),
@@ -664,6 +670,38 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.checkForUpdates", () => checkForUpdates(ctx)),
     vscode.commands.registerCommand("dbclient.reinstall", () => reinstall(ctx)),
+    vscode.commands.registerCommand("dbclient.pickHistory", async () => {
+      const ed = vscode.window.activeTextEditor;
+      const b = ed ? bound.get(ed.document.uri.toString()) : undefined;
+      let c = b ? store.get(b.id) : undefined;
+      if (!c) c = await pickConnection();
+      if (!c) return;
+      const entries = history.list(c.id);
+      if (!entries.length) return void vscode.window.showInformationMessage(`No history yet for ${c.name}.`);
+      const pick = await vscode.window.showQuickPick(
+        entries.map((e) => ({
+          label: `${e.ok ? "$(check)" : "$(error)"} ${e.sql.split(/\r?\n/)[0].slice(0, 100)}`,
+          description: ago(e.at),
+          detail: e.sql.includes("\n") || e.sql.length > 100 ? e.sql.replace(/\s+/g, " ").slice(0, 300) : undefined,
+          sql: e.sql,
+        })),
+        { title: `History: ${c.name}`, placeHolder: "Pick a statement to insert", matchOnDetail: true }
+      );
+      if (!pick) return;
+      if (ed && QUERY_LANGS.has(ed.document.languageId)) {
+        await ed.edit((eb) => eb.replace(ed.selection, pick.sql));
+        if (!bound.has(ed.document.uri.toString())) {
+          bound.set(ed.document.uri.toString(), { id: c.id, database: c.database });
+          updateStatus();
+        }
+      } else await openEditor(c, `${pick.sql}\n`);
+    }),
+    vscode.commands.registerCommand("dbclient.clearHistory", async () => {
+      const c = await pickConnection();
+      if (!c) return;
+      const ok = await confirmDanger(`Clear the query history of "${c.name}"?`, "The saved statements for this connection are removed.", "Clear History");
+      if (ok) await history.clear(c.id);
+    }),
     vscode.commands.registerCommand("dbclient.createTable", async (n?: DbNode) => {
       if (n?.kind !== "schema") return;
       try {
