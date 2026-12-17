@@ -108,6 +108,8 @@ export interface Driver {
   /** CREATE statements for one table/view, or for everything in a schema (the whole database for SQLite). */
   getDdl(schema?: string, table?: string): Promise<string>;
   query(sql: string, maxRows: number): Promise<QueryResult>;
+  /** Asks the server to stop whatever this driver is running. Absent where that is not possible (SQLite). */
+  cancelRunning?(): Promise<void>;
   /** Runs the statements in one transaction (all or nothing); returns the rows affected. */
   runBatch(statements: string[]): Promise<number>;
   close(): Promise<void>;

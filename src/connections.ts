@@ -14,6 +14,12 @@ export function connectTimeoutMs(): number {
   return Math.max(1, s) * 1000;
 }
 
+/** `dbclient.queryTimeoutSeconds` in milliseconds; 0 means no limit. */
+export function queryTimeoutMs(): number {
+  const s = vscode.workspace.getConfiguration("dbclient").get<number>("queryTimeoutSeconds", 0);
+  return Math.max(0, s) * 1000;
+}
+
 /** Adds where we tried to connect to timeout errors, which otherwise give no hint what was unreachable. */
 export function describeConnectError(cfg: ConnectionConfig, e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
@@ -95,7 +101,7 @@ export class Sessions {
         const cfg = this.store.get(id);
         if (!cfg) throw new Error("Connection no longer exists");
         const used = key === id ? cfg : { ...cfg, database };
-        const d = createDriver(used, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs());
+        const d = createDriver(used, await this.store.getPassword(id), await this.store.getSslPassphrase(id), connectTimeoutMs(), queryTimeoutMs());
         return readOnlyDriver(d, () => !!this.store.get(id)?.readOnly);
       })();
       p.catch(() => this.drivers.delete(key));

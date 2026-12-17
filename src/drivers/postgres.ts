@@ -1,4 +1,4 @@
-import { Pool } from "pg";
+import { Client, Pool, PoolClient, PoolConfig } from "pg";
 import { ColumnInfo, ConnectionConfig, DbObject, Diagram, Driver, QueryResult, TableStats } from "../types";
 import { buildSslOptions } from "../ssl";
 import { cell, groupRelations } from "../util";
@@ -6,9 +6,11 @@ import { cell, groupRelations } from "../util";
 export class PostgresDriver implements Driver {
   readonly hasSchemas = true;
   private pool: Pool;
+  private readonly opts: PoolConfig;
+  private readonly active = new Set<PoolClient>();
 
-  constructor(cfg: ConnectionConfig, password: string, sslKeyPassphrase?: string, connectTimeoutMs = 10000) {
-    this.pool = new Pool({
+  constructor(cfg: ConnectionConfig, password: string, sslKeyPassphrase?: string, connectTimeoutMs = 10000, queryTimeoutMs = 0) {
+    this.opts = {
       host: cfg.host || "localhost",
       port: cfg.port ?? 5432,
       user: cfg.user || undefined,
@@ -18,7 +20,9 @@ export class PostgresDriver implements Driver {
       max: 3,
       connectionTimeoutMillis: connectTimeoutMs,
       keepAlive: true,
-    });
+      statement_timeout: queryTimeoutMs > 0 ? queryTimeoutMs : undefined,
+    };
+    this.pool = new Pool(this.opts);
     this.pool.on("error", () => {});
   }
 
@@ -245,6 +249,19 @@ export class PostgresDriver implements Driver {
     return [...parts, ...alters, ...indexes, ...views].join("\n\n");
   }
 
+  /** Cancels running statements from a separate connection, since the pool may have none free. */
+  async cancelRunning(): Promise<void> {
+    const pids = [...this.active].map((c) => (c as unknown as { processID: number }).processID).filter(Boolean);
+    if (!pids.length) return;
+    const killer = new Client(this.opts);
+    await killer.connect();
+    try {
+      for (const pid of pids) await killer.query("select pg_cancel_backend($1)", [pid]);
+    } finally {
+      await killer.end().catch(() => {});
+    }
+  }
+
   async runBatch(statements: string[]): Promise<number> {
     const client = await this.pool.connect();
     let affected = 0;
@@ -264,7 +281,15 @@ export class PostgresDriver implements Driver {
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     const t = Date.now();
     // Multi-statement text yields an array of results; show the last one.
-    const res: any = await this.pool.query({ text: sql, rowMode: "array" });
+    const client = await this.pool.connect();
+    this.active.add(client);
+    let res: any;
+    try {
+      res = await client.query({ text: sql, rowMode: "array" });
+    } finally {
+      this.active.delete(client);
+      client.release();
+    }
     const r = Array.isArray(res) ? res[res.length - 1] : res;
     const elapsedMs = Date.now() - t;
     if (!r.fields || r.fields.length === 0) {

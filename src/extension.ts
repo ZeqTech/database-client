@@ -264,10 +264,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
   /** Run indicator next to the connection item: spinner while running, then result summary or error. */
   const runStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 49);
   let runTimer: NodeJS.Timeout | undefined;
+  /** Connections with a statement running from an SQL editor; the status bar item cancels them. */
+  const running = new Set<ConnectionConfig>();
+  const setRunning = (c: ConnectionConfig, on: boolean) => {
+    if (on) running.add(c);
+    else running.delete(c);
+    void vscode.commands.executeCommand("setContext", "dbclient.queryRunning", running.size > 0);
+  };
   const setRun = (text: string, o: { tooltip?: string; error?: boolean; clearAfterMs?: number } = {}) => {
     clearTimeout(runTimer);
     runStatus.text = text;
-    runStatus.tooltip = o.tooltip;
+    runStatus.command = running.size ? "dbclient.cancelQuery" : undefined;
+    runStatus.tooltip = running.size ? `${o.tooltip ?? ""}\n\nClick to cancel`.trim() : o.tooltip;
     runStatus.backgroundColor = o.error ? new vscode.ThemeColor("statusBarItem.errorBackground") : undefined;
     runStatus.show();
     if (o.clearAfterMs) runTimer = setTimeout(() => runStatus.hide(), o.clearAfterMs);
@@ -283,10 +291,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const panel = (create: boolean) =>
       create || GridPanel.has(key) ? GridPanel.show(key, `Results — ${c.name}`, (m) => void copyFromGrid(m, c, undefined)) : undefined;
     if (!(await confirmRun(c, sql))) return;
-    setRun(`$(sync~spin) Running on ${c.name}…`, { tooltip: sql.trim().slice(0, 300) });
+    setRunning(c, true);
+    setRun(`$(sync~spin) Running on ${c.name}… (click to cancel)`, { tooltip: sql.trim().slice(0, 300) });
     try {
       const d = await sessions.get(c.id, c.database);
       const r = await d.query(sql, cfg().get<number>("maxRows", 10000));
+      setRunning(c, false);
       const hasRows = r.columns.length > 0;
       const summary = hasRows ? rowsText(r.rows.length, r.truncated) : `${r.affected ?? 0} row(s) affected`;
       panel(hasRows)?.post({
@@ -303,6 +313,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (/^\s*(create|drop|alter|rename)\b/i.test(sql)) tree.refresh();
     } catch (e) {
       const msg = errText(e);
+      setRunning(c, false);
       void history.add(c.id, sql, false);
       panel(false)?.post({ type: "data", error: msg });
       setRun(`$(error) ${c.name}: query failed`, { tooltip: msg, error: true });
@@ -732,6 +743,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.runQuery", () => run(false)),
     vscode.commands.registerCommand("dbclient.runAll", () => run(true)),
+    vscode.commands.registerCommand("dbclient.cancelQuery", async () => {
+      if (!running.size) return void vscode.window.showInformationMessage("No query is running.");
+      for (const c of [...running]) {
+        const d = await sessions.get(c.id, c.database).catch(() => undefined);
+        if (!d?.cancelRunning) {
+          vscode.window.showWarningMessage(`${c.name}: cancelling is not supported for ${c.type === "sqlite" ? "SQLite" : "this connection"}.`);
+          continue;
+        }
+        await d.cancelRunning().catch((e) => vscode.window.showErrorMessage(`Cancel failed: ${errText(e)}`));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.explain", () => run(false, true)),
     vscode.commands.registerCommand("dbclient.selectConnection", async () => {
       const ed = vscode.window.activeTextEditor;

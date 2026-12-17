@@ -47,6 +47,7 @@ export function readOnlyDriver(inner: Driver, isReadOnly: () => boolean): Driver
       if (isReadOnly()) throw new Error(READ_ONLY_MESSAGE);
       return inner.runBatch(statements);
     },
+    cancelRunning: inner.cancelRunning ? () => inner.cancelRunning!() : undefined,
     close: () => inner.close(),
   };
 }

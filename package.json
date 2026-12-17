@@ -214,6 +214,12 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.cancelQuery",
+        "title": "Cancel Running Query",
+        "category": "Database",
+        "icon": "$(debug-stop)"
+      },
+      {
         "command": "dbclient.explain",
         "title": "Explain Query Plan",
         "category": "Database",
@@ -505,6 +511,11 @@
       ],
       "editor/title": [
         {
+          "command": "dbclient.cancelQuery",
+          "when": "editorLangId =~ /^(sql|zeqs-query)$/ && dbclient.queryRunning",
+          "group": "navigation@0"
+        },
+        {
           "command": "dbclient.explain",
           "when": "editorLangId =~ /^(sql|zeqs-query)$/",
           "group": "navigation@1.5"
@@ -564,6 +575,13 @@
           "type": "boolean",
           "default": true,
           "description": "Ask for confirmation before running DROP, TRUNCATE, ALTER ... DROP, and DELETE or UPDATE statements without a WHERE clause."
+        },
+        "dbclient.queryTimeoutSeconds": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 86400,
+          "markdownDescription": "Stop PostgreSQL and MySQL statements that run longer than this many seconds. `0` means no limit. Applies to connections opened after the change, so disconnect and reconnect to pick it up."
         },
         "dbclient.connectTimeoutSeconds": {
           "type": "number",

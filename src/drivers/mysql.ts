@@ -8,8 +8,11 @@ const SYSTEM_DBS = new Set(["information_schema", "mysql", "performance_schema",
 export class MySqlDriver implements Driver {
   readonly hasSchemas = true;
   private pool: mysql.Pool;
+  private readonly active = new Set<mysql.PoolConnection>();
+  private readonly queryTimeoutMs: number;
 
-  constructor(cfg: ConnectionConfig, password: string, sslKeyPassphrase?: string, connectTimeoutMs = 10000) {
+  constructor(cfg: ConnectionConfig, password: string, sslKeyPassphrase?: string, connectTimeoutMs = 10000, queryTimeoutMs = 0) {
+    this.queryTimeoutMs = queryTimeoutMs;
     this.pool = mysql.createPool({
       host: cfg.host || "localhost",
       port: cfg.port ?? 3306,
@@ -114,6 +117,10 @@ export class MySqlDriver implements Driver {
     return parts.join("\n\n");
   }
 
+  async cancelRunning(): Promise<void> {
+    for (const conn of [...this.active]) await this.pool.query("KILL QUERY ?", [conn.threadId]).catch(() => {});
+  }
+
   async runBatch(statements: string[]): Promise<number> {
     const conn = await this.pool.getConnection();
     let affected = 0;
@@ -135,7 +142,25 @@ export class MySqlDriver implements Driver {
 
   async query(sql: string, maxRows: number): Promise<QueryResult> {
     const t = Date.now();
-    const [res, fields] = (await this.pool.query({ sql, rowsAsArray: true })) as [any, any];
+    const conn = await this.pool.getConnection();
+    this.active.add(conn);
+    let res: any;
+    let fields: any;
+    try {
+      [res, fields] = (await conn.query({ sql, rowsAsArray: true, timeout: this.queryTimeoutMs > 0 ? this.queryTimeoutMs : undefined })) as [any, any];
+      conn.release();
+    } catch (e) {
+      // After a client-side timeout the statement may still run; stop it and drop the connection.
+      if ((e as { code?: string }).code === "PROTOCOL_SEQUENCE_TIMEOUT") {
+        await this.pool.query("KILL QUERY ?", [conn.threadId]).catch(() => {});
+        conn.destroy();
+        throw new Error(`Query timed out after ${Math.round(this.queryTimeoutMs / 1000)} s (dbclient.queryTimeoutSeconds)`);
+      }
+      conn.release();
+      throw e;
+    } finally {
+      this.active.delete(conn);
+    }
     const elapsedMs = Date.now() - t;
 
     // With multipleStatements, results/fields are parallel arrays (one entry per statement).
