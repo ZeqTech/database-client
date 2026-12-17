@@ -43,6 +43,7 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
   readonly dropMimeTypes = [DRAG_MIME];
 
   private readonly connectionNodes = new Map<string, DbNode>();
+  private filterText = "";
   private readonly emitter = new vscode.EventEmitter<DbNode | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
 
@@ -54,6 +55,26 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
       // VS Code finds the element by object identity, so pass the node instance it was given.
       const node = this.connectionNodes.get(id);
       if (node && sessions.isConnected(id)) this.refresh(node);
+    });
+  }
+
+  get filter(): string {
+    return this.filterText;
+  }
+
+  /** Shows only connections whose name, group, host, database or file contains every word typed. */
+  setFilter(text: string): void {
+    this.filterText = text.trim();
+    this.refresh();
+  }
+
+  private visible(): ConnectionConfig[] {
+    const words = this.filterText.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = this.store.list();
+    if (!words.length) return all;
+    return all.filter((c) => {
+      const hay = [c.name, c.group, c.host, c.database, c.file, c.type].filter(Boolean).join(" ").toLowerCase();
+      return words.every((w) => hay.includes(w));
     });
   }
 
@@ -91,7 +112,7 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
         const item = new vscode.TreeItem(n.name, vscode.TreeItemCollapsibleState.Expanded);
         item.id = `group:${n.name}`;
         item.iconPath = new vscode.ThemeIcon("folder");
-        item.description = String(this.store.list().filter((c) => c.group === n.name).length);
+        item.description = String(this.visible().filter((c) => c.group === n.name).length);
         item.contextValue = "group";
         return item;
       }
@@ -190,7 +211,7 @@ export class DbTreeProvider implements vscode.TreeDataProvider<DbNode>, vscode.T
 
   async getChildren(n?: DbNode): Promise<DbNode[]> {
     if (!n || n.kind === "group") {
-      const all = this.store.list().sort(byName);
+      const all = this.visible().sort(byName);
       if (n) return all.filter((c) => c.group === n.name).map((cfg) => this.connectionNode(cfg));
       const groups = [...new Set(all.flatMap((c) => (c.group ? [c.group] : [])))].sort((a, b) =>
         a.localeCompare(b, undefined, { sensitivity: "base" })

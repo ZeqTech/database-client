@@ -204,6 +204,18 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.filterConnections",
+        "title": "Filter Connections…",
+        "category": "Database",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "dbclient.clearFilter",
+        "title": "Clear Connection Filter",
+        "category": "Database",
+        "icon": "$(clear-all)"
+      },
+      {
         "command": "dbclient.saveQuery",
         "title": "Save Query to Connection…",
         "category": "Database",
@@ -280,6 +292,16 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "dbclient.filterConnections",
+          "when": "view == dbclient.connections && !dbclient.filterActive",
+          "group": "navigation@0"
+        },
+        {
+          "command": "dbclient.clearFilter",
+          "when": "view == dbclient.connections && dbclient.filterActive",
+          "group": "navigation@0"
+        },
         {
           "command": "dbclient.addConnection",
           "when": "view == dbclient.connections",

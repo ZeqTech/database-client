@@ -489,15 +489,22 @@ export function activate(ctx: vscode.ExtensionContext): void {
     countRows();
   };
 
+  const treeView = vscode.window.createTreeView("dbclient.connections", {
+    treeDataProvider: tree,
+    dragAndDropController: tree,
+    canSelectMany: true,
+    showCollapseAll: true,
+  });
+  const applyFilter = (text: string) => {
+    tree.setFilter(text);
+    treeView.description = tree.filter ? `Filter: ${tree.filter}` : undefined;
+    void vscode.commands.executeCommand("setContext", "dbclient.filterActive", !!tree.filter);
+  };
+
   ctx.subscriptions.push(
     status,
     vscode.window.registerFileDecorationProvider(new ConnectionDecorations(sessions)),
-    vscode.window.createTreeView("dbclient.connections", {
-      treeDataProvider: tree,
-      dragAndDropController: tree,
-      canSelectMany: true,
-      showCollapseAll: true,
-    }),
+    treeView,
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidCloseTextDocument((d) => bound.delete(d.uri.toString())),
     { dispose: () => void sessions.disposeAll() },
@@ -715,6 +722,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
         }
       } else await openEditor(c, `${pick.sql}\n`);
     }),
+    vscode.commands.registerCommand("dbclient.filterConnections", async () => {
+      const text = await vscode.window.showInputBox({
+        title: "Filter connections",
+        prompt: "Show connections whose name, group, host or database contains these words",
+        value: tree.filter,
+      });
+      if (text !== undefined) applyFilter(text);
+    }),
+    vscode.commands.registerCommand("dbclient.clearFilter", () => applyFilter("")),
     vscode.commands.registerCommand("dbclient.saveQuery", async () => {
       const ed = vscode.window.activeTextEditor;
       if (!ed) return;
