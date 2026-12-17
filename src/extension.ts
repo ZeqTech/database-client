@@ -324,6 +324,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const qn = await qualified(n);
     let page = restore?.page ?? 0;
     let restoreState = restore?.state;
+    /** Text typed in the table view's WHERE and ORDER BY boxes. */
+    let where = "";
+    let orderBy = "";
+    const baseSql = () => `SELECT * FROM ${qn}${where ? ` WHERE ${where}` : ""}${orderBy ? ` ORDER BY ${orderBy}` : ""}`;
     /** Latest staged edits reported by the table view; kept here so closing the tab can offer to commit them. */
     let staged: { count: number; changes?: unknown; state?: unknown } = { count: 0 };
     let tableCols: ColumnInfo[] = [];
@@ -335,7 +339,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
     const load = async () => {
       try {
-        const r = await d.query(`SELECT * FROM ${qn} LIMIT ${size + 1} OFFSET ${page * size}`, size + 1);
+        const r = await d.query(`${baseSql()} LIMIT ${size + 1} OFFSET ${page * size}`, size + 1);
         const hasNext = r.rows.length > size;
         const rows = r.rows.slice(0, size);
         const from = rows.length ? page * size + 1 : 0;
@@ -344,7 +348,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
           type: "data",
           columns: r.columns,
           rows,
-          info: `${label} · ${range}${total !== undefined ? ` of ${total.toLocaleString()}` : ""} · ${r.elapsedMs} ms`,
+          info: `${label}${where ? " (filtered)" : ""} · ${range}${total !== undefined ? ` of ${total.toLocaleString()}` : ""} · ${r.elapsedMs} ms`,
+          where,
+          orderBy,
           paging: { page, hasPrev: page > 0, hasNext },
           editor: true,
           edit:
@@ -365,7 +371,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     };
     const countRows = () =>
       d
-        .query(`SELECT COUNT(*) FROM ${qn}`, 1)
+        .query(`SELECT COUNT(*) FROM ${qn}${where ? ` WHERE ${where}` : ""}`, 1)
         .then((r) => {
           total = Number(r.rows[0]?.[0]);
           return load();
@@ -426,7 +432,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
           return;
         }
         // Leaving the current view (page, reload, custom SQL) with staged edits needs a yes.
-        if (staged.count && ["page", "refresh", "reset", "run"].includes(m.type)) {
+        if (staged.count && ["page", "refresh", "reset", "run", "query"].includes(m.type)) {
           const ok = await vscode.window.showWarningMessage(
             `Discard ${staged.count} staged change${staged.count === 1 ? "" : "s"} in ${label}?`,
             { modal: true },
@@ -434,6 +440,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
           );
           if (!ok) return;
           staged = { count: 0 };
+        }
+        if (m.type === "query") {
+          where = (m.where ?? "").trim();
+          orderBy = (m.orderBy ?? "").trim();
+          page = 0;
+          total = undefined;
+          custom = false;
+          await load();
+          void countRows();
+          return;
         }
         if (m.type === "page" && !custom) {
           page = Math.max(0, page + (m.dir ?? 0));

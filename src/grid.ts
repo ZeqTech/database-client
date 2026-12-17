@@ -18,6 +18,9 @@ export interface GridData {
   edit?: { pk: number[]; keyed: boolean; readOnly: boolean };
   /** Staged changes to put back after a reopen (opaque; produced by the webview). */
   restore?: unknown;
+  /** Table views: the WHERE and ORDER BY text to show in the filter bar. */
+  where?: string;
+  orderBy?: string;
 }
 
 export interface GridMessage {
@@ -27,6 +30,8 @@ export interface GridMessage {
   start?: number;
   end?: number;
   count?: number;
+  where?: string;
+  orderBy?: string;
   format?: string;
   text?: string;
   columns?: string[];
@@ -161,6 +166,9 @@ export function gridHtml(): string {
   tbody tr:nth-child(even) { background:var(--vscode-list-hoverBackground); }
   td:hover { background:var(--vscode-list-activeSelectionBackground); }
   .rn { opacity:.5; text-align:right; background:var(--vscode-editorGroupHeader-tabsBackground); }
+  .fbar { display:flex; gap:8px; align-items:center; padding:5px 10px; border-bottom:1px solid var(--vscode-panel-border); }
+  .fbar input { flex:1; min-width:120px; width:auto; }
+  .fbar button.primary { color:var(--vscode-button-foreground); background:var(--vscode-button-background); }
   .sqlbar { border-bottom:1px solid var(--vscode-panel-border); padding:6px 10px 8px; }
   .sqlbar .row { display:flex; align-items:center; gap:8px; margin-bottom:5px; }
   .sqlbar .row .lbl { opacity:.7; flex:1; }
@@ -203,6 +211,12 @@ export function gridHtml(): string {
     <button id="refresh" hidden>↻</button>
     <button id="export">Export CSV</button>
     <button id="exportJson">Export JSON</button>
+  </div>
+  <div class="fbar" id="fbar" hidden>
+    <span class="hint">WHERE</span><input id="where" placeholder="e.g. status = 'open' AND total > 100" spellcheck="false">
+    <span class="hint">ORDER BY</span><input id="orderby" placeholder="e.g. created_at DESC" spellcheck="false">
+    <button id="applyFilter" class="primary">Apply</button>
+    <button id="clearFilter">Clear</button>
   </div>
   <div class="sqlbar" id="sqlbar" hidden>
     <div class="row">
@@ -288,6 +302,9 @@ export function gridHtml(): string {
     columns = m.columns || []; rows = m.rows || []; sortCol = -1; selRows = new Set(); selCell = null; syncCopyUi();
     $('info').textContent = m.info || '';
     $('pager').hidden = !m.paging;
+    $('fbar').hidden = !m.paging;
+    if (m.where !== undefined) $('where').value = m.where;
+    if (m.orderBy !== undefined) $('orderby').value = m.orderBy;
     $('refresh').hidden = !m.paging;
     if (m.paging) {
       $('page').textContent = 'Page ' + (m.paging.page + 1);
@@ -304,6 +321,10 @@ export function gridHtml(): string {
   });
 
   $('filter').oninput = view;
+  const applyFilter = () => vscode.postMessage({ type: 'query', where: $('where').value.trim(), orderBy: $('orderby').value.trim() });
+  $('applyFilter').onclick = applyFilter;
+  $('clearFilter').onclick = () => { $('where').value = ''; $('orderby').value = ''; applyFilter(); };
+  [$('where'), $('orderby')].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilter(); }));
   $('prev').onclick = () => vscode.postMessage({ type: 'page', dir: -1 });
   $('next').onclick = () => vscode.postMessage({ type: 'page', dir: 1 });
   $('refresh').onclick = () => vscode.postMessage({ type: 'refresh' });
