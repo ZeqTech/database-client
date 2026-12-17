@@ -87,6 +87,10 @@ case "$cmd" in
     ;;
   publish)
     pnpm.cmd run publish
+    git add package.json
+    git commit -m "Publish v$(current)"
+    git push --tags
+    git push
     ;;
   "" | help | -h | --help) usage ;;
   *) echo "Unknown command: $cmd" >&2; usage >&2; exit 1 ;;
