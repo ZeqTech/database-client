@@ -5,9 +5,9 @@ const READ_START = /^(select|show|explain|describe|desc|values|table|with|pragma
 /** Keywords that make a statement write data or schema, even inside a CTE or a SELECT. */
 const WRITES = /\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|into)\b/i;
 
-const strip = (s: string) => s.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
+export const strip = (s: string) => s.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, " ").trim();
 /** Removes string literals and quoted identifiers so keywords inside them do not count. */
-const blank = (s: string) => s.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`/g, "''");
+export const blank = (s: string) => s.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`/g, "''");
 
 /** True when every statement in the text only reads. Conservative: anything unclear counts as a write. */
 export function isReadOnlySql(sql: string): boolean {

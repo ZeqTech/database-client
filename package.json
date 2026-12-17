@@ -560,6 +560,11 @@
           "default": false,
           "description": "Check the update source when VS Code starts and offer to install a newer version."
         },
+        "dbclient.confirmDestructive": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask for confirmation before running DROP, TRUNCATE, ALTER ... DROP, and DELETE or UPDATE statements without a WHERE clause."
+        },
         "dbclient.connectTimeoutSeconds": {
           "type": "number",
           "default": 30,

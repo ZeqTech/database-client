@@ -7,6 +7,7 @@ import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
 import { toInserts, toTsv } from "./export";
+import { destructiveReasons } from "./destructive";
 import { ago, QueryHistory } from "./history";
 import { SavedQueries } from "./saved";
 import { buildStatements, countChanges, parseChanges } from "./stage";
@@ -118,6 +119,19 @@ export function activate(ctx: vscode.ExtensionContext): void {
       m.format === "text" ? "Copied cell" : `Copied ${rows.length} row${rows.length === 1 ? "" : "s"}`,
       2500
     );
+  };
+
+  /** Asks before SQL typed by the user drops data or changes every row (see `dbclient.confirmDestructive`). */
+  const confirmRun = async (c: ConnectionConfig, sql: string): Promise<boolean> => {
+    if (!cfg().get<boolean>("confirmDestructive", true)) return true;
+    const reasons = destructiveReasons(sql);
+    if (!reasons.length) return true;
+    const pick = await vscode.window.showWarningMessage(
+      `Run this on "${c.name}"?`,
+      { modal: true, detail: `${reasons.join("\n")}\n\n${sql.trim().slice(0, 400)}` },
+      "Run"
+    );
+    return pick === "Run";
   };
 
   /** Modal yes/no for an action that destroys data. */
@@ -268,6 +282,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // Only result sets get a panel; an already-open one is kept up to date.
     const panel = (create: boolean) =>
       create || GridPanel.has(key) ? GridPanel.show(key, `Results — ${c.name}`, (m) => void copyFromGrid(m, c, undefined)) : undefined;
+    if (!(await confirmRun(c, sql))) return;
     setRun(`$(sync~spin) Running on ${c.name}…`, { tooltip: sql.trim().slice(0, 300) });
     try {
       const d = await sessions.get(c.id, c.database);
@@ -388,6 +403,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         grid.post({ type: "data", error: "Nothing to run.", editor: true });
         return;
       }
+      if (!(await confirmRun(n.cfg, sql))) return;
       custom = true;
       try {
         const r = await d.query(sql, cfg().get<number>("maxRows", 10000));
