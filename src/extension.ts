@@ -6,6 +6,7 @@ import { ConnectionStore, Sessions } from "./connections";
 import { GridPanel } from "./grid";
 import { ConnectionDecorations, DbNode, DbTreeProvider } from "./tree";
 import { buildStatements, countChanges, parseChanges } from "./stage";
+import { buildCreateTable, isIntegerType, NewColumn, TYPE_CHOICES } from "./tableDesign";
 import { ColumnInfo, CONNECTION_COLORS, ConnColor, ConnectionConfig, DbType } from "./types";
 import { checkForUpdates, reinstall } from "./updater";
 import { statementAt } from "./util";
@@ -102,6 +103,93 @@ export function activate(ctx: vscode.ExtensionContext): void {
   /** Runs statements in one transaction on the node's database; read-only connections refuse. */
   const runChanges = async (c: ConnectionConfig, statements: string[]) =>
     (await sessions.get(c.id, c.database)).runBatch(statements);
+
+  /** Step-by-step prompts that design a table, show the SQL, then create it. Escape at any prompt cancels. */
+  const createTableFlow = async (n: Extract<DbNode, { kind: "schema" }>) => {
+    const c = n.cfg;
+    const d = await sessions.get(c.id, c.database);
+    const title = `New table in ${n.schema}`;
+    const table = (
+      await vscode.window.showInputBox({
+        title,
+        prompt: "Table name",
+        validateInput: (v) => (v.trim() ? undefined : "Enter a name"),
+      })
+    )?.trim();
+    if (!table) return;
+
+    const cols: NewColumn[] = [];
+    for (;;) {
+      const first = cols.length === 0;
+      const name = await vscode.window.showInputBox({
+        title: `${title}.${table}: column ${cols.length + 1}`,
+        prompt: first ? "Column name" : "Column name (leave empty and press Enter when you are done)",
+        validateInput: (v) => (cols.some((x) => x.name === v.trim()) ? "A column with that name exists" : undefined),
+      });
+      if (name === undefined) return;
+      if (!name.trim()) {
+        if (first) continue;
+        break;
+      }
+      const CUSTOM = "Other type…";
+      const pickedType = await vscode.window.showQuickPick([...TYPE_CHOICES[c.type], CUSTOM], {
+        title: `Type of ${name.trim()}`,
+      });
+      if (!pickedType) return;
+      const type =
+        pickedType === CUSTOM
+          ? (await vscode.window.showInputBox({ title: `Type of ${name.trim()}`, prompt: "SQL type", validateInput: (v) => (v.trim() ? undefined : "Enter a type") }))?.trim()
+          : pickedType;
+      if (!type) return;
+
+      const options = [
+        { label: "Primary key", id: "pk" },
+        { label: "Not null", id: "nn" },
+        { label: "Unique", id: "uq" },
+        ...(isIntegerType(type) ? [{ label: "Auto-increment", id: "ai" }] : []),
+      ];
+      const flags = await vscode.window.showQuickPick(options, {
+        title: `Options for ${name.trim()}`,
+        placeHolder: "Select any that apply, then press Enter",
+        canPickMany: true,
+      });
+      if (!flags) return;
+      const has = (id: string) => flags.some((f) => f.id === id);
+      let def: string | undefined;
+      if (!has("ai")) {
+        def = await vscode.window.showInputBox({
+          title: `Default for ${name.trim()}`,
+          prompt: "Default value as a SQL expression, such as 0, 'text' or now() (optional)",
+        });
+        if (def === undefined) return;
+      }
+      cols.push({
+        name: name.trim(),
+        type,
+        primaryKey: has("pk"),
+        notNull: has("nn"),
+        unique: has("uq"),
+        autoIncrement: has("ai"),
+        default: def?.trim() || undefined,
+      });
+    }
+
+    const sql = buildCreateTable(c.type, (x) => d.quote(x), n.schema, table, cols);
+    const CREATE = "$(check) Create table";
+    const OPEN = "$(go-to-file) Open the SQL in an editor";
+    const pick = await vscode.window.showQuickPick(
+      [
+        { label: CREATE, detail: sql.replace(/\s+/g, " ") },
+        { label: OPEN, detail: "Review or change it, then run it yourself" },
+      ],
+      { title: `Create ${n.schema}.${table}?`, placeHolder: "Choose what to do with the table definition" }
+    );
+    if (!pick) return;
+    if (pick.label === OPEN) return openEditor(c, `${sql}\n`);
+    await runChanges(c, [sql]);
+    vscode.window.showInformationMessage(`Created table ${n.schema}.${table}.`);
+    tree.refresh();
+  };
 
   /** Quoted `schema.table` names of every table in a database node. */
   const tablesOf = async (n: Extract<DbNode, { kind: "database" }>): Promise<string[]> => {
@@ -556,6 +644,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand("dbclient.checkForUpdates", () => checkForUpdates(ctx)),
     vscode.commands.registerCommand("dbclient.reinstall", () => reinstall(ctx)),
+    vscode.commands.registerCommand("dbclient.createTable", async (n?: DbNode) => {
+      if (n?.kind !== "schema") return;
+      try {
+        await createTableFlow(n);
+      } catch (e) {
+        vscode.window.showErrorMessage(errText(e));
+      }
+    }),
     vscode.commands.registerCommand("dbclient.clearAllTables", async (n?: DbNode) => {
       if (n?.kind !== "database") return;
       try {

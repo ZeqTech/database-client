@@ -204,6 +204,12 @@
         "category": "Database"
       },
       {
+        "command": "dbclient.createTable",
+        "title": "New Table…",
+        "category": "Database",
+        "icon": "$(add)"
+      },
+      {
         "command": "dbclient.dropAllTables",
         "title": "Drop All Tables…",
         "category": "Database"
@@ -317,6 +323,11 @@
           "command": "dbclient.copyName",
           "when": "viewItem =~ /^(table|view|column|schema)$/",
           "group": "query@2"
+        },
+        {
+          "command": "dbclient.createTable",
+          "when": "viewItem == schema",
+          "group": "query@0"
         },
         {
           "command": "dbclient.clearAllTables",
